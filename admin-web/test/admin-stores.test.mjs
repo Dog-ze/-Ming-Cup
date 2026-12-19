@@ -9,12 +9,12 @@ test('店铺 API 覆盖分页、详情、保存、状态、推广、删除和封
 
   assert.match(source, /request\.get\('\/admin\/pairing-stores', \{ params \}\)/)
   assert.match(source, /request\.get\(`\/admin\/pairing-stores\/\$\{id\}`\)/)
-  assert.match(source, /request\.post\('\/admin\/pairing-stores', data\)/)
-  assert.match(source, /request\.put\(`\/admin\/pairing-stores\/\$\{id\}`, data\)/)
-  assert.match(source, /request\.put\(`\/admin\/pairing-stores\/\$\{id\}\/status`, \{ status \}\)/)
-  assert.match(source, /request\.put\(`\/admin\/pairing-stores\/\$\{id\}\/promotion`, data\)/)
-  assert.match(source, /request\.delete\(`\/admin\/pairing-stores\/\$\{id\}`\)/)
-  assert.match(source, /request\.post\('\/admin\/pairing-stores\/images', formData\)/)
+  assert.match(source, /request\.post\('\/admin\/pairing-stores', data, \{ adminSession \}\)/)
+  assert.match(source, /request\.put\(`\/admin\/pairing-stores\/\$\{id\}`, data, \{ adminSession \}\)/)
+  assert.match(source, /request\.put\(`\/admin\/pairing-stores\/\$\{id\}\/status`, \{ status \}, \{ adminSession \}\)/)
+  assert.match(source, /request\.put\(`\/admin\/pairing-stores\/\$\{id\}\/promotion`, data, \{ adminSession \}\)/)
+  assert.match(source, /request\.delete\(`\/admin\/pairing-stores\/\$\{id\}`, \{ adminSession \}\)/)
+  assert.match(source, /request\.post\('\/admin\/pairing-stores\/images', formData, \{ adminSession \}\)/)
 })
 
 test('店铺页面支持筛选、封面上传、上下架、删除和独立推广设置', async () => {

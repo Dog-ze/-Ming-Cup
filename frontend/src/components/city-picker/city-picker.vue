@@ -22,9 +22,9 @@
         <scroll-view class="city-list" scroll-y>
           <view
             v-for="city in currentCities"
-            :key="city.code"
+            :key="city.code + ':' + city.name"
             class="city-item"
-            :class="{ active: city.code === selectedCity?.code }"
+            :class="{ active: city.name === selectedCity?.name }"
             @tap="selectedCity = city"
           >
             {{ city.name }}
@@ -62,7 +62,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['update:visible'])
+const emit = defineEmits(['update:visible', 'confirm'])
 const locationStore = useLocationStore()
 const provinceIndex = ref(0)
 const selectedCity = ref(null)
@@ -100,16 +100,24 @@ function confirm() {
     return
   }
 
-  locationStore.setLocation({
+  const location = {
     city: selectedCity.value.name,
+    province: chinaRegions[provinceIndex.value]?.province,
+    locationSource: 'MANUAL',
+    locationConfirmed: true,
     longitude: selectedCity.value.longitude,
     latitude: selectedCity.value.latitude
-  })
+  }
 
   if (props.targetForm) {
     props.targetForm.city = selectedCity.value.name
     props.targetForm.longitude = selectedCity.value.longitude
     props.targetForm.latitude = selectedCity.value.latitude
+    props.targetForm.province = location.province
+    props.targetForm.locationSource = 'MANUAL'
+    props.targetForm.coordinateSystem = 'gcj02'
+  } else {
+    emit('confirm', { ...selectedCity.value, province: location.province })
   }
 
   close()

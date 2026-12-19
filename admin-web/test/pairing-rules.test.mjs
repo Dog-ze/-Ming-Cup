@@ -9,9 +9,9 @@ test('茶食规则 API 覆盖查询、详情、保存和删除', async () => {
 
   assert.match(source, /request\.get\('\/admin\/pairing-rules', \{ params \}\)/)
   assert.match(source, /request\.get\(`\/admin\/pairing-rules\/\$\{id\}`\)/)
-  assert.match(source, /request\.post\('\/admin\/pairing-rules', data\)/)
-  assert.match(source, /request\.put\(`\/admin\/pairing-rules\/\$\{id\}`, data\)/)
-  assert.match(source, /request\.delete\(`\/admin\/pairing-rules\/\$\{id\}`\)/)
+  assert.match(source, /request\.post\('\/admin\/pairing-rules', data, \{ adminSession \}\)/)
+  assert.match(source, /request\.put\(`\/admin\/pairing-rules\/\$\{id\}`, data, \{ adminSession \}\)/)
+  assert.match(source, /request\.delete\(`\/admin\/pairing-rules\/\$\{id\}`, \{ adminSession \}\)/)
 })
 
 test('茶食规则页面支持筛选、食品标签、保存和删除确认', async () => {

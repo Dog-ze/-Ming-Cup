@@ -19,6 +19,9 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @SpringBootApplication
 @MapperScan({
         "com.example.backend.mapper",
+        "com.example.backend.admin.ai.mapper",
+        "com.example.backend.admin.ai.settlement.mapper",
+        "com.example.backend.admin.analytics.mapper",
         "com.example.backend.admin.dashboard.mapper",
         "com.example.backend.admin.tea.mapper",
         "com.example.backend.admin.data.mapper",

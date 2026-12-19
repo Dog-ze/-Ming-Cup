@@ -1,12 +1,30 @@
 import { defineStore } from 'pinia'
 import { getProfile } from '@/api/auth.js'
-import { clearAuthToken, hasAuthToken } from '@/utils/auth-session.js'
+import { authSessionVersion, clearAuthToken, hasAuthToken } from '@/utils/auth-session.js'
+import { useLocationStore } from '@/store/location.js'
 import { clearRecordSession } from '@/utils/record-session.js'
 import { clearAiChatSession } from '@/utils/ai-chat-session.js'
+
+let storedProfileInvalidated = false
+
+function clearStoredProfile() {
+  storedProfileInvalidated = true
+  try {
+    try {
+      uni.removeStorageSync('user')
+    } catch {
+      uni.setStorageSync('user', '')
+    }
+    storedProfileInvalidated = false
+  } catch {
+    // 两种存储操作都失败时，本次运行中不再恢复旧资料。
+  }
+}
 
 export const useUserStore = defineStore('user', {
   state: () => ({
     profile: null,
+    profileRevision: 0,
     questionnaireCompleted: false
   }),
 
@@ -19,14 +37,26 @@ export const useUserStore = defineStore('user', {
 
   actions: {
     setProfile(profile) {
+      this.profileRevision++
       this.profile = profile
       this.questionnaireCompleted = Boolean(profile?.questionnaireCompleted)
       uni.setStorageSync('user', profile)
+      storedProfileInvalidated = false
+      if (this.isLoggedIn && profile?.id != null) useLocationStore().setOwner(profile.id)
     },
 
     restoreProfile() {
-      const profile = uni.getStorageSync('user')
-      if (profile) this.setProfile(profile)
+      const profile = storedProfileInvalidated ? null : uni.getStorageSync('user')
+      if (this.isLoggedIn && profile) this.setProfile(profile)
+      else useLocationStore().resetSession(this.isLoggedIn)
+    },
+
+    resetProfileForSession() {
+      this.profileRevision++
+      this.profile = null
+      this.questionnaireCompleted = false
+      clearStoredProfile()
+      useLocationStore().resetSession(this.isLoggedIn)
     },
 
     /*
@@ -38,7 +68,11 @@ export const useUserStore = defineStore('user', {
      */
     async refreshProfile() {
       if (!this.isLoggedIn) return null
+      const session = authSessionVersion.value
+      const revision = this.profileRevision
       const profile = await getProfile()
+      if (session !== authSessionVersion.value || !this.isLoggedIn) return null
+      if (revision !== this.profileRevision) return this.profile
       this.setProfile(profile)
       return profile
     },
@@ -48,7 +82,7 @@ export const useUserStore = defineStore('user', {
       this.questionnaireCompleted = false
       // 走统一入口，保证响应式 token 与本地存储同步清空。
       clearAuthToken()
-      uni.removeStorageSync('user')
+      clearStoredProfile()
       // 茶记等按账号缓存的数据必须一起清掉，
       // 否则退出登录后常驻的 tab 页仍会显示上一个账号的内容。
       clearRecordSession()

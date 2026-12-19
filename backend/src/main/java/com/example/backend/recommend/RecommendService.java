@@ -1,6 +1,7 @@
 package com.example.backend.recommend;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.example.backend.common.BizException;
 import com.example.backend.entity.Questionnaire;
 import com.example.backend.entity.Tea;
 import com.example.backend.enums.ConstitutionType;
@@ -46,22 +47,35 @@ public class RecommendService {
      * @return 天气、是否个性化以及推荐茶叶列表
      */
     public RecommendResponseVO recommend(String city, BigDecimal longitude, BigDecimal latitude) {
-        WeatherResponse weather = weatherService.getWeather(city, longitude, latitude);
+        WeatherResponse weather = trustedWeather(city, longitude, latitude);
+        // 一次推荐只判定一次，避免推荐理由与响应标记在缓存过期边界上不一致。
+        boolean weatherReliable = weatherService.isUsableForChat(weather);
         Questionnaire questionnaire = findCurrentQuestionnaire();
         boolean personalized = questionnaire != null;
 
         List<RecommendationVO> recommendations = teaMapper.selectTopRankedEnabledTea(
-                        weather.climateTag(),
+                        weather == null ? null : weather.climateTag(),
                         questionnaire == null ? null : TeaPurpose.fromCode(questionnaire.getPurpose()).getLabel(),
                         questionnaire == null ? null : FlavorPreference.fromCode(questionnaire.getFlavorPreference()).getLabel(),
                         questionnaire == null ? null : StrengthPreference.fromCode(questionnaire.getStrengthPreference()).getLabel(),
                         questionnaire == null ? null : questionnaire.getConstitutionType(),
                         questionnaire != null && questionnaire.getInsomnia() == InsomniaStatus.EASY.getCode()
                 ).stream()
-                .map(tea -> toRecommendation(tea, weather, questionnaire))
+                .map(tea -> toRecommendation(tea, weather, questionnaire, weatherReliable))
                 .toList();
 
-        return new RecommendResponseVO(weather, personalized, recommendations);
+        return new RecommendResponseVO(weather, personalized, recommendations, weatherReliable);
+    }
+
+    /** 天气只是推荐依据之一；意外故障时退回无天气推荐，坐标校验错误仍正常返回给调用方。 */
+    private WeatherResponse trustedWeather(String city, BigDecimal longitude, BigDecimal latitude) {
+        try {
+            return weatherService.getWeather(city, longitude, latitude);
+        } catch (BizException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            return null;
+        }
     }
 
     /**
@@ -86,12 +100,13 @@ public class RecommendService {
      * 此方法会同时计算分数，并生成用户能看懂的推荐理由。
      *
      * @param tea 候选茶叶
-     * @param weather 本次推荐依据的实时天气
+     * @param weather 本次推荐依据的天气（可能为降级数据，仅用于排序）
      * @param questionnaire 当前用户的问卷；游客时为 null
+     * @param weatherReliable 本次请求开始时天气是否可靠，用于生成一致的推荐理由
      * @return 一条完整的推荐结果
      */
     private RecommendationVO toRecommendation(Tea tea, WeatherResponse weather,
-                                               Questionnaire questionnaire) {
+                                               Questionnaire questionnaire, boolean weatherReliable) {
         ScoreDetail detail = score(tea, weather, questionnaire);
         return new RecommendationVO(
                 tea.getId(),
@@ -99,7 +114,7 @@ public class RecommendService {
                 tea.getCategory(),
                 tea.getImageUrl(),
                 detail.score(),
-                buildReason(tea, weather, questionnaire, detail)
+                buildReason(tea, weather, questionnaire, detail, weatherReliable)
         );
     }
 
@@ -112,7 +127,7 @@ public class RecommendService {
      * @return 分数以及用于生成理由的命中结果
      */
     private ScoreDetail score(Tea tea, WeatherResponse weather, Questionnaire questionnaire) {
-        int score = weatherScore(tea, weather.climateTag());
+        int score = weatherScore(tea, weather == null ? null : weather.climateTag());
         boolean purposeMatched = false;
         boolean flavorMatched = false;
 
@@ -149,6 +164,7 @@ public class RecommendService {
      * @return 天气匹配得到的分数
      */
     private int weatherScore(Tea tea, String climateTag) {
+        if (climateTag == null) return 0;
         return switch (climateTag) {
             case "hot_humid" -> inCategory(tea, "绿茶", "白茶", "花草") ? 20 : 0;
             case "hot" -> inCategory(tea, "绿茶", "白茶", "花草") ? 15 : 0;
@@ -197,13 +213,20 @@ public class RecommendService {
      * @param weather 本次推荐依据的实时天气
      * @param questionnaire 当前用户问卷；游客时为 null
      * @param detail 本茶的分数和偏好命中情况
+     * @param weatherReliable 本次请求开始时天气是否可靠
      * @return 完整、可解释的中文推荐理由
      */
     private String buildReason(Tea tea, WeatherResponse weather, Questionnaire questionnaire,
-                               ScoreDetail detail) {
+                               ScoreDetail detail, boolean weatherReliable) {
         List<String> parts = new ArrayList<>();
-        parts.add("今天" + weather.city() + " " + weather.temperature() + "°C、湿度 "
-                + weather.humidity() + "%" + "，天气" + climateLabel(weather.climateTag()));
+        if (weatherReliable) {
+            parts.add("今天" + weather.city() + " " + weather.temperature() + "°C、湿度 "
+                    + weather.humidity() + "%" + "，天气" + climateLabel(weather.climateTag()));
+        } else {
+            parts.add(questionnaire == null
+                    ? "暂未获取到可靠天气，先为你推荐"
+                    : "暂未获取到可靠天气，先根据你的饮茶偏好推荐");
+        }
 
         if (questionnaire != null && detail.flavorMatched()) {
             parts.add("你偏好" + FlavorPreference.fromCode(questionnaire.getFlavorPreference()).getLabel());

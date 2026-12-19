@@ -1,0 +1,382 @@
+# version	kind	table	name	definition
+1	check	tea_record	chk_record_price	YES|((`price` is null) or (`price` >= 0))
+1	check	tea_record	chk_record_rating	YES|(`rating` between 1 and 5)
+1	column	action_log	action	varchar(40)|NO|<null>||
+1	column	action_log	created_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED|
+1	column	action_log	detail	json|YES|<null>||
+1	column	action_log	id	bigint|NO|<null>|auto_increment|
+1	column	action_log	user_id	bigint|YES|<null>||
+1	column	admin_operation_log	action	varchar(32)|NO|<null>||
+1	column	admin_operation_log	admin_id	bigint|NO|<null>||
+1	column	admin_operation_log	created_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED|
+1	column	admin_operation_log	detail	json|YES|<null>||
+1	column	admin_operation_log	id	bigint|NO|<null>|auto_increment|
+1	column	admin_operation_log	module	varchar(32)|NO|<null>||
+1	column	admin_operation_log	target_id	bigint|YES|<null>||
+1	column	admin_user	created_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED|
+1	column	admin_user	display_name	varchar(32)|NO|<null>||
+1	column	admin_user	id	bigint|NO|<null>|auto_increment|
+1	column	admin_user	password_hash	varchar(100)|NO|<null>||
+1	column	admin_user	status	tinyint|NO|1||
+1	column	admin_user	updated_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP|
+1	column	admin_user	username	varchar(32)|NO|<null>||
+1	column	pairing_rule	advice	varchar(300)|NO|<null>||
+1	column	pairing_rule	foods	json|NO|<null>||
+1	column	pairing_rule	id	bigint|NO|<null>|auto_increment|
+1	column	pairing_rule	tea_category	varchar(16)|NO|<null>||
+1	column	pairing_rule	updated_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP|
+1	column	pairing_store	address	varchar(255)|NO|<null>||
+1	column	pairing_store	cover_image	varchar(255)|YES|<null>||
+1	column	pairing_store	created_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED|
+1	column	pairing_store	description	varchar(500)|YES|<null>||
+1	column	pairing_store	food_tags	json|NO|<null>||
+1	column	pairing_store	id	bigint|NO|<null>|auto_increment|
+1	column	pairing_store	latitude	decimal(10,7)|YES|<null>||
+1	column	pairing_store	longitude	decimal(10,7)|YES|<null>||
+1	column	pairing_store	phone	varchar(20)|YES|<null>||
+1	column	pairing_store	priority	int|NO|0||
+1	column	pairing_store	promotion_enabled	tinyint|NO|0||
+1	column	pairing_store	promotion_end_at	datetime|YES|<null>||
+1	column	pairing_store	promotion_score	int|NO|0||
+1	column	pairing_store	promotion_start_at	datetime|YES|<null>||
+1	column	pairing_store	status	tinyint|NO|1||
+1	column	pairing_store	store_name	varchar(100)|NO|<null>||
+1	column	pairing_store	tea_categories	json|NO|<null>||
+1	column	pairing_store	updated_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP|
+1	column	questionnaire	constitution_type	varchar(20)|NO|<null>||
+1	column	questionnaire	flavor_preference	varchar(30)|NO|<null>||
+1	column	questionnaire	id	bigint|NO|<null>|auto_increment|
+1	column	questionnaire	insomnia	varchar(20)|NO|<null>||
+1	column	questionnaire	purpose	varchar(20)|NO|<null>||
+1	column	questionnaire	strength_preference	varchar(10)|NO|<null>||
+1	column	questionnaire	updated_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP|
+1	column	questionnaire	user_id	bigint|NO|<null>||
+1	column	tea	brew_temp	int|YES|<null>||
+1	column	tea	brew_time	int|YES|<null>||
+1	column	tea	caffeine	varchar(8)|NO|<null>||
+1	column	tea	category	varchar(16)|NO|<null>||
+1	column	tea	created_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED|
+1	column	tea	effect_tags	json|NO|<null>||
+1	column	tea	enabled	tinyint|NO|1||
+1	column	tea	flavor_tags	json|NO|<null>||
+1	column	tea	id	bigint|NO|<null>|auto_increment|
+1	column	tea	image_url	varchar(500)|YES|<null>||
+1	column	tea	name	varchar(64)|NO|<null>||
+1	column	tea	nature	varchar(8)|NO|<null>||
+1	column	tea	source	varchar(16)|NO|local||
+1	column	tea	status	tinyint|NO|1||
+1	column	tea	suitable_strength	varchar(10)|NO|<null>||
+1	column	tea	updated_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP|
+1	column	tea_record	acquisition_method	varchar(16)|NO|其他||
+1	column	tea_record	brand	varchar(64)|YES|<null>||
+1	column	tea_record	brew_temp	int|YES|<null>||
+1	column	tea_record	category	varchar(16)|NO|<null>||
+1	column	tea_record	comment	varchar(500)|YES|<null>||
+1	column	tea_record	created_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED|
+1	column	tea_record	id	bigint|NO|<null>|auto_increment|
+1	column	tea_record	images	json|YES|<null>||
+1	column	tea_record	price	decimal(10,2)|YES|<null>||
+1	column	tea_record	rating	tinyint|NO|<null>||
+1	column	tea_record	tea_name	varchar(64)|NO|<null>||
+1	column	tea_record	updated_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP|
+1	column	tea_record	user_id	bigint|NO|<null>||
+1	column	user	avatar	varchar(255)|YES|<null>||
+1	column	user	city	varchar(64)|YES|北京市||
+1	column	user	created_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED|
+1	column	user	email	varchar(128)|YES|<null>||
+1	column	user	id	bigint|NO|<null>|auto_increment|
+1	column	user	latitude	decimal(10,6)|YES|<null>||
+1	column	user	longitude	decimal(10,6)|YES|<null>||
+1	column	user	nickname	varchar(32)|YES|<null>||
+1	column	user	password_hash	varchar(100)|NO|<null>||
+1	column	user	phone	varchar(20)|YES|<null>||
+1	column	user	status	tinyint|NO|1||
+1	column	user	updated_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP|
+1	column	user	username	varchar(32)|NO|<null>||
+1	foreign key	questionnaire	fk_questionnaire_user:1	user_id|user|id|local|NO ACTION|CASCADE
+1	foreign key	tea_record	fk_record_user:1	user_id|user|id|local|NO ACTION|CASCADE
+1	index	action_log	idx_log_user_time:1	user_id|1||A|YES|BTREE
+1	index	action_log	idx_log_user_time:2	created_at|1||D|YES|BTREE
+1	index	action_log	PRIMARY:1	id|0||A|YES|BTREE
+1	index	admin_operation_log	idx_admin_operation_time:1	admin_id|1||A|YES|BTREE
+1	index	admin_operation_log	idx_admin_operation_time:2	created_at|1||A|YES|BTREE
+1	index	admin_operation_log	idx_operation_log_module_action_time:1	module|1||A|YES|BTREE
+1	index	admin_operation_log	idx_operation_log_module_action_time:2	action|1||A|YES|BTREE
+1	index	admin_operation_log	idx_operation_log_module_action_time:3	created_at|1||A|YES|BTREE
+1	index	admin_operation_log	idx_operation_log_module_action_time:4	id|1||A|YES|BTREE
+1	index	admin_operation_log	idx_operation_target:1	module|1||A|YES|BTREE
+1	index	admin_operation_log	idx_operation_target:2	target_id|1||A|YES|BTREE
+1	index	admin_operation_log	PRIMARY:1	id|0||A|YES|BTREE
+1	index	admin_user	PRIMARY:1	id|0||A|YES|BTREE
+1	index	admin_user	uk_admin_user_username:1	username|0||A|YES|BTREE
+1	index	pairing_rule	PRIMARY:1	id|0||A|YES|BTREE
+1	index	pairing_rule	uk_pairing_rule_tea_category:1	tea_category|0||A|YES|BTREE
+1	index	pairing_store	idx_pairing_store_location:1	longitude|1||A|YES|BTREE
+1	index	pairing_store	idx_pairing_store_location:2	latitude|1||A|YES|BTREE
+1	index	pairing_store	idx_pairing_store_promotion:1	promotion_enabled|1||A|YES|BTREE
+1	index	pairing_store	idx_pairing_store_promotion:2	promotion_start_at|1||A|YES|BTREE
+1	index	pairing_store	idx_pairing_store_promotion:3	promotion_end_at|1||A|YES|BTREE
+1	index	pairing_store	idx_pairing_store_status_priority:1	status|1||A|YES|BTREE
+1	index	pairing_store	idx_pairing_store_status_priority:2	priority|1||A|YES|BTREE
+1	index	pairing_store	PRIMARY:1	id|0||A|YES|BTREE
+1	index	questionnaire	idx_questionnaire_updated_user:1	updated_at|1||A|YES|BTREE
+1	index	questionnaire	idx_questionnaire_updated_user:2	user_id|1||A|YES|BTREE
+1	index	questionnaire	PRIMARY:1	id|0||A|YES|BTREE
+1	index	questionnaire	user_id:1	user_id|0||A|YES|BTREE
+1	index	tea	idx_tea_status_category:1	status|1||A|YES|BTREE
+1	index	tea	idx_tea_status_category:2	category|1||A|YES|BTREE
+1	index	tea	name:1	name|0||A|YES|BTREE
+1	index	tea	PRIMARY:1	id|0||A|YES|BTREE
+1	index	tea_record	idx_record_user_time:1	user_id|1||A|YES|BTREE
+1	index	tea_record	idx_record_user_time:2	created_at|1||D|YES|BTREE
+1	index	tea_record	idx_tea_record_created_user:1	created_at|1||A|YES|BTREE
+1	index	tea_record	idx_tea_record_created_user:2	user_id|1||A|YES|BTREE
+1	index	tea_record	PRIMARY:1	id|0||A|YES|BTREE
+1	index	user	PRIMARY:1	id|0||A|YES|BTREE
+1	index	user	uk_user_email:1	email|0||A|YES|BTREE
+1	index	user	uk_user_phone:1	phone|0||A|YES|BTREE
+1	table	action_log	-	BASE TABLE
+1	table	admin_operation_log	-	BASE TABLE
+1	table	admin_user	-	BASE TABLE
+1	table	pairing_rule	-	BASE TABLE
+1	table	pairing_store	-	BASE TABLE
+1	table	questionnaire	-	BASE TABLE
+1	table	tea	-	BASE TABLE
+1	table	tea_record	-	BASE TABLE
+1	table	user	-	BASE TABLE
+2	column	admin_token_revocation	expires_at	datetime|NO|<null>||
+2	column	admin_token_revocation	revoked_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED|
+2	column	admin_token_revocation	token_id	varchar(64)|NO|<null>||
+2	index	admin_token_revocation	idx_admin_token_revocation_expires_at:1	expires_at|1||A|YES|BTREE
+2	index	admin_token_revocation	PRIMARY:1	token_id|0||A|YES|BTREE
+2	index	tea	idx_tea_enabled_category:1	enabled|1||A|YES|BTREE
+2	index	tea	idx_tea_enabled_category:2	category|1||A|YES|BTREE
+2	table	admin_token_revocation	-	BASE TABLE
+3	check	user_point_account	chk_point_account_balance	YES|(`balance` >= 0)
+3	column	user_point_account	balance	int|NO|0||
+3	column	user_point_account	created_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED|
+3	column	user_point_account	updated_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED on update CURRENT_TIMESTAMP|
+3	column	user_point_account	user_id	bigint|NO|<null>||
+3	column	user_point_transaction	admin_id	bigint|YES|<null>||
+3	column	user_point_transaction	balance_after	int|NO|<null>||
+3	column	user_point_transaction	business_key	varchar(100)|NO|<null>||
+3	column	user_point_transaction	change_amount	int|NO|<null>||
+3	column	user_point_transaction	created_at	datetime|NO|CURRENT_TIMESTAMP|DEFAULT_GENERATED|
+3	column	user_point_transaction	description	varchar(200)|NO|<null>||
+3	column	user_point_transaction	id	bigint|NO|<null>|auto_increment|
+3	column	user_point_transaction	related_record_id	bigint|YES|<null>||
+3	column	user_point_transaction	status	varchar(16)|NO|SUCCESS||
+3	column	user_point_transaction	type	varchar(32)|NO|<null>||
+3	column	user_point_transaction	user_id	bigint|NO|<null>||
+3	foreign key	user_point_account	fk_point_account_user:1	user_id|user|id|local|NO ACTION|CASCADE
+3	foreign key	user_point_transaction	fk_point_transaction_admin:1	admin_id|admin_user|id|local|NO ACTION|SET NULL
+3	foreign key	user_point_transaction	fk_point_transaction_user:1	user_id|user|id|local|NO ACTION|CASCADE
+3	index	user_point_account	PRIMARY:1	user_id|0||A|YES|BTREE
+3	index	user_point_transaction	fk_point_transaction_admin:1	admin_id|1||A|YES|BTREE
+3	index	user_point_transaction	idx_point_transaction_user_created:1	user_id|1||A|YES|BTREE
+3	index	user_point_transaction	idx_point_transaction_user_created:2	created_at|1||D|YES|BTREE
+3	index	user_point_transaction	idx_point_transaction_user_created:3	id|1||D|YES|BTREE
+3	index	user_point_transaction	PRIMARY:1	id|0||A|YES|BTREE
+3	index	user_point_transaction	uk_point_transaction_business:1	business_key|0||A|YES|BTREE
+3	table	user_point_account	-	BASE TABLE
+3	table	user_point_transaction	-	BASE TABLE
+4	index	user_point_transaction	idx_point_transaction_free_usage:1	user_id|1||A|YES|BTREE
+4	index	user_point_transaction	idx_point_transaction_free_usage:2	type|1||A|YES|BTREE
+4	index	user_point_transaction	idx_point_transaction_free_usage:3	status|1||A|YES|BTREE
+4	index	user_point_transaction	idx_point_transaction_free_usage:4	business_key|1||A|YES|BTREE
+5	check	ai_question_log	chk_ai_question_duration	YES|((`duration_ms` is null) or (`duration_ms` >= 0))
+5	check	ai_question_log	chk_ai_question_retry_count	YES|(`retry_count` >= 0)
+5	column	ai_question_log	created_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED|
+5	column	ai_question_log	duration_ms	bigint|YES|<null>||
+5	column	ai_question_log	error_code	varchar(64)|YES|<null>||
+5	column	ai_question_log	error_stage	varchar(32)|YES|<null>||
+5	column	ai_question_log	id	bigint|NO|<null>|auto_increment|
+5	column	ai_question_log	intent	varchar(32)|YES|<null>||
+5	column	ai_question_log	request_id	varchar(64)|NO|<null>||
+5	column	ai_question_log	retry_count	int|NO|0||
+5	column	ai_question_log	scope	varchar(32)|YES|<null>||
+5	column	ai_question_log	status	varchar(32)|NO|PROCESSING||
+5	column	ai_question_log	tea_name	varchar(100)|YES|<null>||
+5	column	ai_question_log	updated_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED on update CURRENT_TIMESTAMP(3)|
+5	column	ai_question_log	user_id	bigint|NO|<null>||
+5	foreign key	ai_question_log	fk_ai_question_log_user:1	user_id|user|id|local|NO ACTION|CASCADE
+5	index	ai_question_log	idx_ai_question_intent_created:1	intent|1||A|YES|BTREE
+5	index	ai_question_log	idx_ai_question_intent_created:2	created_at|1||D|YES|BTREE
+5	index	ai_question_log	idx_ai_question_status_created:1	status|1||A|YES|BTREE
+5	index	ai_question_log	idx_ai_question_status_created:2	created_at|1||D|YES|BTREE
+5	index	ai_question_log	idx_ai_question_tea_name:1	tea_name|1||A|YES|BTREE
+5	index	ai_question_log	idx_ai_question_user_created:1	user_id|1||A|YES|BTREE
+5	index	ai_question_log	idx_ai_question_user_created:2	created_at|1||D|YES|BTREE
+5	index	ai_question_log	PRIMARY:1	id|0||A|YES|BTREE
+5	index	ai_question_log	uk_ai_question_user_request:1	user_id|0||A|YES|BTREE
+5	index	ai_question_log	uk_ai_question_user_request:2	request_id|0||A|YES|BTREE
+5	table	ai_question_log	-	BASE TABLE
+6	index	ai_question_log	idx_ai_question_created_id:1	created_at|1||D|YES|BTREE
+6	index	ai_question_log	idx_ai_question_created_id:2	id|1||D|YES|BTREE
+7	check	user_tea_favorite	chk_tea_favorite_status	YES|(`status` in (0,1))
+7	column	user_tea_favorite	created_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED|
+7	column	user_tea_favorite	favorited_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED|
+7	column	user_tea_favorite	id	bigint|NO|<null>|auto_increment|
+7	column	user_tea_favorite	status	tinyint|NO|1||
+7	column	user_tea_favorite	tea_id	bigint|NO|<null>||
+7	column	user_tea_favorite	updated_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED on update CURRENT_TIMESTAMP(3)|
+7	column	user_tea_favorite	user_id	bigint|NO|<null>||
+7	index	user_tea_favorite	idx_favorite_status_time:1	status|1||A|YES|BTREE
+7	index	user_tea_favorite	idx_favorite_status_time:2	favorited_at|1||A|YES|BTREE
+7	index	user_tea_favorite	idx_favorite_tea_status:1	tea_id|1||A|YES|BTREE
+7	index	user_tea_favorite	idx_favorite_tea_status:2	status|1||A|YES|BTREE
+7	index	user_tea_favorite	idx_favorite_user_status_time:1	user_id|1||A|YES|BTREE
+7	index	user_tea_favorite	idx_favorite_user_status_time:2	status|1||A|YES|BTREE
+7	index	user_tea_favorite	idx_favorite_user_status_time:3	favorited_at|1||A|YES|BTREE
+7	index	user_tea_favorite	idx_favorite_user_status_time:4	id|1||A|YES|BTREE
+7	index	user_tea_favorite	PRIMARY:1	id|0||A|YES|BTREE
+7	index	user_tea_favorite	uk_user_tea:1	user_id|0||A|YES|BTREE
+7	index	user_tea_favorite	uk_user_tea:2	tea_id|0||A|YES|BTREE
+7	table	user_tea_favorite	-	BASE TABLE
+8	check	tea_favorite_log	tea_favorite_log_chk_1	YES|(((`location_source` = _utf8mb4\'UNKNOWN\') and (`province_code` = _utf8mb4\'UNKNOWN\') and (`city_code` = _utf8mb4\'UNKNOWN\')) or ((`location_source` in (_utf8mb4\'GPS\',_utf8mb4\'MANUAL\',_utf8mb4\'CONFIRMED_PROFILE\')) and regexp_like(`province_code`,_utf8mb4\'^[0-9]{2}0000$\') and regexp_like(`city_code`,_utf8mb4\'^[0-9]{6}$\') and (left(`province_code`,2) = left(`city_code`,2)) and (`province_name` not in (_utf8mb4\'\',_utf8mb4\'æªç¥å°åº\')) and (`city_name` not in (_utf8mb4\'\',_utf8mb4\'æªç¥å°åº\'))))
+8	check	tea_favorite_log	tea_favorite_log_chk_2	YES|(`action` in (_utf8mb4\'ADD\',_utf8mb4\'REMOVE\'))
+8	check	tea_favorite_log	tea_favorite_log_chk_3	YES|(`operation_source` in (_utf8mb4\'HOME\',_utf8mb4\'FAVORITES\',_utf8mb4\'UNKNOWN\'))
+8	check	tea_favorite_log	tea_favorite_log_chk_4	YES|(((`recommend_log_id` is null) and (`attributed_at` is null)) or ((`action` = _utf8mb4\'ADD\') and (`recommend_log_id` is not null) and (`attributed_at` is not null) and (`created_at` between `attributed_at` and (`attributed_at` + interval 24 hour))))
+8	check	tea_recommend_log	tea_recommend_log_chk_1	YES|(((`location_source` = _utf8mb4\'UNKNOWN\') and (`province_code` = _utf8mb4\'UNKNOWN\') and (`city_code` = _utf8mb4\'UNKNOWN\')) or ((`location_source` in (_utf8mb4\'GPS\',_utf8mb4\'MANUAL\',_utf8mb4\'CONFIRMED_PROFILE\')) and regexp_like(`province_code`,_utf8mb4\'^[0-9]{2}0000$\') and regexp_like(`city_code`,_utf8mb4\'^[0-9]{6}$\') and (left(`province_code`,2) = left(`city_code`,2)) and (`province_name` not in (_utf8mb4\'\',_utf8mb4\'æªç¥å°åº\')) and (`city_name` not in (_utf8mb4\'\',_utf8mb4\'æªç¥å°åº\'))))
+8	check	tea_recommend_log	tea_recommend_log_chk_2	YES|(`personalized` in (0,1))
+8	check	tea_recommend_log	tea_recommend_log_chk_3	YES|((`first_recommended_at` <= `last_recommended_at`) and (cast(`first_recommended_at` as date) = `recommend_date`) and (cast(`last_recommended_at` as date) = `recommend_date`))
+8	check	user	chk_user_analytics_enabled	YES|(`analytics_enabled` in (0,1))
+8	column	tea_favorite_log	action	varchar(16)|NO|<null>||
+8	column	tea_favorite_log	attributed_at	datetime(3)|YES|<null>||
+8	column	tea_favorite_log	category_snapshot	varchar(32)|NO|<null>||
+8	column	tea_favorite_log	city_code	varchar(16)|NO|UNKNOWN||
+8	column	tea_favorite_log	city_name	varchar(64)|NO|未知地区||
+8	column	tea_favorite_log	created_at	datetime(3)|NO|<null>||
+8	column	tea_favorite_log	id	bigint|NO|<null>|auto_increment|
+8	column	tea_favorite_log	location_source	varchar(32)|NO|UNKNOWN||
+8	column	tea_favorite_log	operation_source	varchar(32)|NO|UNKNOWN||
+8	column	tea_favorite_log	province_code	varchar(16)|NO|UNKNOWN||
+8	column	tea_favorite_log	province_name	varchar(64)|NO|未知地区||
+8	column	tea_favorite_log	recommend_log_id	bigint|YES|<null>||
+8	column	tea_favorite_log	tea_id	bigint|NO|<null>||
+8	column	tea_favorite_log	tea_name_snapshot	varchar(64)|NO|<null>||
+8	column	tea_favorite_log	user_id	bigint|NO|<null>||
+8	column	tea_recommend_log	algorithm_version	varchar(32)|NO|<null>||
+8	column	tea_recommend_log	category_snapshot	varchar(32)|NO|<null>||
+8	column	tea_recommend_log	city_code	varchar(16)|NO|UNKNOWN||
+8	column	tea_recommend_log	city_name	varchar(64)|NO|未知地区||
+8	column	tea_recommend_log	climate_tag	varchar(64)|YES|<null>||
+8	column	tea_recommend_log	first_recommended_at	datetime(3)|NO|<null>||
+8	column	tea_recommend_log	id	bigint|NO|<null>|auto_increment|
+8	column	tea_recommend_log	last_recommended_at	datetime(3)|NO|<null>||
+8	column	tea_recommend_log	location_source	varchar(32)|NO|UNKNOWN||
+8	column	tea_recommend_log	personalized	tinyint|NO|0||
+8	column	tea_recommend_log	province_code	varchar(16)|NO|UNKNOWN||
+8	column	tea_recommend_log	province_name	varchar(64)|NO|未知地区||
+8	column	tea_recommend_log	recommend_date	date|NO|<null>||
+8	column	tea_recommend_log	tea_id	bigint|NO|<null>||
+8	column	tea_recommend_log	tea_name_snapshot	varchar(64)|NO|<null>||
+8	column	tea_recommend_log	user_id	bigint|NO|<null>||
+8	column	user	analytics_enabled	tinyint|NO|0||
+8	index	tea_favorite_log	idx_favorite_recommend:1	recommend_log_id|1||A|YES|BTREE
+8	index	tea_favorite_log	idx_favorite_recommend:2	action|1||A|YES|BTREE
+8	index	tea_favorite_log	idx_favorite_recommend:3	user_id|1||A|YES|BTREE
+8	index	tea_favorite_log	idx_favorite_region_time:1	created_at|1||A|YES|BTREE
+8	index	tea_favorite_log	idx_favorite_region_time:2	province_code|1||A|YES|BTREE
+8	index	tea_favorite_log	idx_favorite_region_time:3	city_code|1||A|YES|BTREE
+8	index	tea_favorite_log	idx_favorite_region_time:4	action|1||A|YES|BTREE
+8	index	tea_favorite_log	idx_favorite_region_time:5	tea_id|1||A|YES|BTREE
+8	index	tea_favorite_log	idx_favorite_region_time:6	user_id|1||A|YES|BTREE
+8	index	tea_favorite_log	idx_favorite_user_time:1	user_id|1||A|YES|BTREE
+8	index	tea_favorite_log	idx_favorite_user_time:2	created_at|1||A|YES|BTREE
+8	index	tea_favorite_log	PRIMARY:1	id|0||A|YES|BTREE
+8	index	tea_recommend_log	idx_recommend_region_date:1	recommend_date|1||A|YES|BTREE
+8	index	tea_recommend_log	idx_recommend_region_date:2	province_code|1||A|YES|BTREE
+8	index	tea_recommend_log	idx_recommend_region_date:3	city_code|1||A|YES|BTREE
+8	index	tea_recommend_log	idx_recommend_region_date:4	tea_id|1||A|YES|BTREE
+8	index	tea_recommend_log	idx_recommend_region_date:5	user_id|1||A|YES|BTREE
+8	index	tea_recommend_log	idx_recommend_user_tea_time:1	user_id|1||A|YES|BTREE
+8	index	tea_recommend_log	idx_recommend_user_tea_time:2	tea_id|1||A|YES|BTREE
+8	index	tea_recommend_log	idx_recommend_user_tea_time:3	last_recommended_at|1||A|YES|BTREE
+8	index	tea_recommend_log	PRIMARY:1	id|0||A|YES|BTREE
+8	index	tea_recommend_log	uk_recommend_daily:1	user_id|0||A|YES|BTREE
+8	index	tea_recommend_log	uk_recommend_daily:2	recommend_date|0||A|YES|BTREE
+8	index	tea_recommend_log	uk_recommend_daily:3	province_code|0||A|YES|BTREE
+8	index	tea_recommend_log	uk_recommend_daily:4	city_code|0||A|YES|BTREE
+8	index	tea_recommend_log	uk_recommend_daily:5	tea_id|0||A|YES|BTREE
+8	table	tea_favorite_log	-	BASE TABLE
+8	table	tea_recommend_log	-	BASE TABLE
+9	check	user	chk_user_confirmed_region	YES|(((`confirmed_province_code` is null) and (`confirmed_city_code` is null)) or ((`confirmed_province_code` is not null) and (`confirmed_city_code` is not null) and regexp_like(`confirmed_province_code`,_utf8mb4\'^[0-9]{2}0000$\') and regexp_like(`confirmed_city_code`,_utf8mb4\'^[0-9]{6}$\') and (left(`confirmed_province_code`,2) = left(`confirmed_city_code`,2))))
+9	column	user	confirmed_city_code	varchar(16)|YES|<null>||
+9	column	user	confirmed_province_code	varchar(16)|YES|<null>||
+10	check	user_tea_recommend_feedback	chk_recommend_feedback	YES|(`feedback` in (-(1),1))
+10	column	user_tea_recommend_feedback	created_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED|
+10	column	user_tea_recommend_feedback	feedback	tinyint|NO|<null>||
+10	column	user_tea_recommend_feedback	id	bigint|NO|<null>|auto_increment|
+10	column	user_tea_recommend_feedback	tea_id	bigint|NO|<null>||
+10	column	user_tea_recommend_feedback	updated_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED on update CURRENT_TIMESTAMP(3)|
+10	column	user_tea_recommend_feedback	user_id	bigint|NO|<null>||
+10	index	user_tea_recommend_feedback	idx_feedback_tea:1	tea_id|1||A|YES|BTREE
+10	index	user_tea_recommend_feedback	PRIMARY:1	id|0||A|YES|BTREE
+10	index	user_tea_recommend_feedback	uk_feedback_user_tea:1	user_id|0||A|YES|BTREE
+10	index	user_tea_recommend_feedback	uk_feedback_user_tea:2	tea_id|0||A|YES|BTREE
+10	table	user_tea_recommend_feedback	-	BASE TABLE
+11	check	ai_chat_request	chk_ai_chat_request_points	YES|(`charged_points` > 0)
+11	check	ai_chat_request	chk_ai_chat_request_retry	YES|(`retry_count` >= 0)
+11	column	ai_chat_request	attempt_token	varchar(64)|NO|<null>||
+11	column	ai_chat_request	charged_points	int|NO|<null>||
+11	column	ai_chat_request	created_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED|
+11	column	ai_chat_request	delivery_started_at	datetime(3)|YES|<null>||
+11	column	ai_chat_request	error_reason	varchar(500)|YES|<null>||
+11	column	ai_chat_request	finished_at	datetime(3)|YES|<null>||
+11	column	ai_chat_request	id	bigint|NO|<null>|auto_increment|
+11	column	ai_chat_request	refund_error_reason	varchar(500)|YES|<null>||
+11	column	ai_chat_request	refund_next_retry_at	datetime(3)|YES|<null>||
+11	column	ai_chat_request	request_id	varchar(64)|NO|<null>||
+11	column	ai_chat_request	retry_count	int|NO|0||
+11	column	ai_chat_request	status	varchar(32)|NO|PROCESSING||
+11	column	ai_chat_request	updated_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED on update CURRENT_TIMESTAMP(3)|
+11	column	ai_chat_request	user_id	bigint|NO|<null>||
+11	index	ai_chat_request	idx_ai_chat_request_created:1	created_at|1||A|YES|BTREE
+11	index	ai_chat_request	idx_ai_chat_request_refund_due:1	status|1||A|YES|BTREE
+11	index	ai_chat_request	idx_ai_chat_request_refund_due:2	refund_next_retry_at|1||A|YES|BTREE
+11	index	ai_chat_request	idx_ai_chat_request_refund_due:3	retry_count|1||A|YES|BTREE
+11	index	ai_chat_request	idx_ai_chat_request_status_updated:1	status|1||A|YES|BTREE
+11	index	ai_chat_request	idx_ai_chat_request_status_updated:2	updated_at|1||A|YES|BTREE
+11	index	ai_chat_request	PRIMARY:1	id|0||A|YES|BTREE
+11	index	ai_chat_request	uk_ai_chat_request_user_request:1	user_id|0||A|YES|BTREE
+11	index	ai_chat_request	uk_ai_chat_request_user_request:2	request_id|0||A|YES|BTREE
+11	table	ai_chat_request	-	BASE TABLE
+12	column	ai_chat_request	delivery_done_at	datetime(3)|YES|<null>||
+13	column	tea_record	operation_id	varchar(64)|YES|<null>||utf8mb4_bin
+13	index	tea_record	uk_tea_record_user_operation:1	user_id|0||A|YES|BTREE
+13	index	tea_record	uk_tea_record_user_operation:2	operation_id|0||A|YES|BTREE
+14	column	upload_file	cleanup_attempts	int|NO|0||
+14	column	upload_file	content_type	varchar(32)|NO|<null>||
+14	column	upload_file	created_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED|
+14	column	upload_file	deleted_at	datetime(3)|YES|<null>||
+14	column	upload_file	extension	varchar(8)|NO|<null>||
+14	column	upload_file	id	bigint|NO|<null>|auto_increment|
+14	column	upload_file	last_cleanup_attempt_at	datetime(3)|YES|<null>||
+14	column	upload_file	owner_user_id	bigint|NO|<null>||
+14	column	upload_file	size_bytes	bigint|NO|<null>||
+14	column	upload_file	status	varchar(16)|NO|<null>||
+14	column	upload_file	storage_name	varchar(128)|NO|<null>||
+14	column	upload_file	updated_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED on update CURRENT_TIMESTAMP(3)|
+14	column	upload_file_reference	created_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED|
+14	column	upload_file_reference	file_id	bigint|NO|<null>||
+14	column	upload_file_reference	record_id	bigint|NO|<null>||
+14	column	upload_quota	updated_at	datetime(3)|NO|CURRENT_TIMESTAMP(3)|DEFAULT_GENERATED on update CURRENT_TIMESTAMP(3)|
+14	column	upload_quota	used_bytes	bigint|NO|0||
+14	column	upload_quota	user_id	bigint|NO|<null>||
+14	foreign key	upload_file_reference	fk_upload_file_reference_file:1	file_id|upload_file|id|local|NO ACTION|NO ACTION
+14	foreign key	upload_file_reference	fk_upload_file_reference_record:1	record_id|tea_record|id|local|NO ACTION|CASCADE
+14	index	upload_file	idx_upload_file_owner_status:1	owner_user_id|1||A|YES|BTREE
+14	index	upload_file	idx_upload_file_owner_status:2	status|1||A|YES|BTREE
+14	index	upload_file	idx_upload_file_status_updated:1	status|1||A|YES|BTREE
+14	index	upload_file	idx_upload_file_status_updated:2	updated_at|1||A|YES|BTREE
+14	index	upload_file	PRIMARY:1	id|0||A|YES|BTREE
+14	index	upload_file	uk_upload_file_storage_name:1	storage_name|0||A|YES|BTREE
+14	index	upload_file_reference	idx_upload_file_reference_record:1	record_id|1||A|YES|BTREE
+14	index	upload_file_reference	PRIMARY:1	file_id|0||A|YES|BTREE
+14	index	upload_file_reference	PRIMARY:2	record_id|0||A|YES|BTREE
+14	index	upload_quota	PRIMARY:1	user_id|0||A|YES|BTREE
+14	table	upload_file	-	BASE TABLE
+14	table	upload_file_reference	-	BASE TABLE
+14	table	upload_quota	-	BASE TABLE
+15	column	tea_record	creation_fingerprint	binary(32)|YES|<null>||

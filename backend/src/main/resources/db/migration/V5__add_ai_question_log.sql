@@ -1,0 +1,23 @@
+create table ai_question_log (
+    id bigint auto_increment primary key,
+    user_id bigint not null,
+    request_id varchar(64) not null,
+    scope varchar(32) null comment '问题相关性',
+    intent varchar(32) null comment '问题意图',
+    tea_name varchar(100) null comment '唯一明确的茶名',
+    status varchar(32) not null default 'PROCESSING',
+    retry_count int not null default 0,
+    duration_ms bigint null,
+    error_stage varchar(32) null,
+    error_code varchar(64) null,
+    created_at datetime(3) not null default current_timestamp(3),
+    updated_at datetime(3) not null default current_timestamp(3) on update current_timestamp(3),
+    constraint uk_ai_question_user_request unique (user_id, request_id),
+    constraint fk_ai_question_log_user foreign key (user_id) references `user` (id) on delete cascade,
+    constraint chk_ai_question_retry_count check (retry_count >= 0),
+    constraint chk_ai_question_duration check (duration_ms is null or duration_ms >= 0),
+    index idx_ai_question_user_created (user_id, created_at desc),
+    index idx_ai_question_status_created (status, created_at desc),
+    index idx_ai_question_intent_created (intent, created_at desc),
+    index idx_ai_question_tea_name (tea_name)
+) engine=InnoDB default charset=utf8mb4 comment 'AI问茶分类及处理日志';

@@ -9,10 +9,10 @@ test('茶叶知识库 API 覆盖列表、详情、保存、状态、删除和分
 
   assert.match(source, /request\.get\('\/admin\/teas', \{ params \}\)/)
   assert.match(source, /request\.get\(`\/admin\/teas\/\$\{id\}`\)/)
-  assert.match(source, /request\.post\('\/admin\/teas', data\)/)
-  assert.match(source, /request\.put\(`\/admin\/teas\/\$\{id\}`, data\)/)
-  assert.match(source, /request\.put\(`\/admin\/teas\/\$\{id\}\/status`, \{ status \}\)/)
-  assert.match(source, /request\.delete\(`\/admin\/teas\/\$\{id\}`\)/)
+  assert.match(source, /request\.post\('\/admin\/teas', data, \{ adminSession \}\)/)
+  assert.match(source, /request\.put\(`\/admin\/teas\/\$\{id\}`, data, \{ adminSession \}\)/)
+  assert.match(source, /request\.put\(`\/admin\/teas\/\$\{id\}\/status`, \{ status \}, \{ adminSession \}\)/)
+  assert.match(source, /request\.delete\(`\/admin\/teas\/\$\{id\}`, \{ adminSession \}\)/)
   assert.match(source, /request\.get\('\/admin\/teas\/categories'\)/)
 })
 

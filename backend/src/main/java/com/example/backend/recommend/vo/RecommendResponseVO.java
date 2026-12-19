@@ -9,10 +9,17 @@ import java.util.List;
  * @param weather
  * @param personalized
  * @param recommendations
+ * @param weatherReliable 后端按问茶天气规则判定的可信结果，前端不重复维护规则
  */
 public record RecommendResponseVO(
         WeatherResponse weather,
         boolean personalized,
-        List<RecommendationVO> recommendations
+        List<RecommendationVO> recommendations,
+        boolean weatherReliable
 ) {
+    /** 兼容只关心天气展示值和推荐列表的旧调用方与测试。 */
+    public RecommendResponseVO(WeatherResponse weather, boolean personalized,
+                               List<RecommendationVO> recommendations) {
+        this(weather, personalized, recommendations, false);
+    }
 }

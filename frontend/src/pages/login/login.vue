@@ -47,7 +47,7 @@
         <input v-model="form.confirmPassword" class="form-input" password placeholder="请再次输入密码" maxlength="32" />
       </view>
 
-      <button class="submit-button" :loading="loading" @tap="submit">
+      <button class="submit-button" :loading="loading" :disabled="loading" @tap="submit">
         {{ isRegister ? '注册并进入一盏茗' : '登录' }}
       </button>
 
@@ -66,7 +66,7 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import { getProfile, login, register } from '@/api/auth.js'
+import { login, register } from '@/api/auth.js'
 import { clearRecordSession } from '@/utils/record-session.js'
 import { clearAiChatSession } from '@/utils/ai-chat-session.js'
 import { hasAuthToken, setAuthToken } from '@/utils/auth-session.js'
@@ -126,10 +126,11 @@ function validate() {
 }
 
 async function submit() {
-  if (!validate() || loading.value) return
+  if (loading.value || !validate()) return
   loading.value = true
+  const registering = isRegister.value
   try {
-    const auth = isRegister.value
+    const auth = registering
       ? await register({
           username: form.username.trim(), phone: form.phone.trim(),
           email: form.email.trim(), password: form.password
@@ -147,8 +148,8 @@ async function submit() {
       uni.showToast({ title: '登录状态保存失败，请重试', icon: 'none' })
       return
     }
-    userStore.setProfile(await getProfile())
-    uni.showToast({ title: isRegister.value ? '注册成功，欢迎使用' : '登录成功', icon: 'success' })
+    await userStore.refreshProfile()
+    uni.showToast({ title: registering ? '注册成功，欢迎使用' : '登录成功', icon: 'success' })
 
     setTimeout(() => uni.switchTab({ url: redirect.value }), 500)
   } finally {

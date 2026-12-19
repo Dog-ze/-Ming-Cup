@@ -50,6 +50,16 @@ test('清除 AI 聊天缓存后不会再恢复历史消息', () => {
   assert.deepEqual(session.readAiChatSession({ now: lateNight }), [])
 })
 
+test('自动保存使用独立快照，避免后续流式修改污染已保存记录', () => {
+  installUniStub('token-a')
+  const current = [{ id: 1, role: 'assistant', content: '', pending: true }]
+  session.writeAiChatSession({ messages: current, expectedToken: 'token-a', now: lateNight })
+  current[0].content = '尚未保存的文字'
+  current[0].pending = false
+  assert.deepEqual(session.readAiChatSession({ now: lateNight }),
+    [{ id: 1, role: 'assistant', content: '', pending: true }])
+})
+
 test('登录切换或登录失效时会清除 AI 聊天缓存', async () => {
   const userStore = await readFile(new URL('../src/store/user.js', import.meta.url), 'utf8')
   const request = await readFile(new URL('../src/utils/request.js', import.meta.url), 'utf8')

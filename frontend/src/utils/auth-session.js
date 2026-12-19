@@ -48,10 +48,14 @@ export function setAuthToken(token) {
  */
 export function clearAuthToken() {
   authToken.value = ''
-  authSessionVersion.value += 1
   try {
-    uni.removeStorageSync('token')
+    try {
+      uni.removeStorageSync('token')
+    } catch {
+      uni.setStorageSync('token', '')
+    }
   } catch {
-    // 忽略：本来就没有 token 时无需处理。
+    // 存储不可用时，内存登录态仍保持清空。
   }
+  authSessionVersion.value += 1
 }

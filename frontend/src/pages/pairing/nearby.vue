@@ -81,6 +81,7 @@ import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { getCurrentLocation, getLocationErrorMessage } from '@/utils/location.js'
 import { useLocationStore } from '@/store/location.js'
+import { authSessionVersion } from '@/utils/auth-session.js'
 import { getNearbyStores } from '@/api/stores.js'
 import { resolveImageUrl } from '@/utils/image-url.js'
 
@@ -146,15 +147,19 @@ function formatDistance(distanceMeters) {
 async function refreshCurrentLocation(silent = false) {
   if (locationLoading.value) return
   locationLoading.value = true
+  const session = authSessionVersion.value
 
   try {
     const location = await getCurrentLocation()
+    if (session !== authSessionVersion.value) return
     locationStore.setLocation({
       city: location.city || locationStore.city || '北京市',
       displayLabel: location.displayLabel || locationStore.city || '北京市',
       longitude: location.longitude,
       latitude: location.latitude,
-      coordinateSystem: location.coordinateSystem
+      coordinateSystem: location.coordinateSystem,
+      locationSource: 'GPS',
+      locationConfirmed: true
     })
     const storesLoaded = await loadStores(!silent)
     if (!silent && storesLoaded) {

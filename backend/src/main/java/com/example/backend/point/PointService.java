@@ -19,6 +19,7 @@ import java.time.ZoneId;
 @Service
 @RequiredArgsConstructor
 public class PointService {
+    public static final int CHAT_REQUEST_ALREADY_ACCEPTED = 40903;
     private static final String PENDING = "PENDING";
     private static final String SUCCESS = "SUCCESS";
     private static final String FAILED = "FAILED";
@@ -88,23 +89,26 @@ public class PointService {
         transitionStatus(brewFreeKey(userId, requestId), PENDING, FAILED);
     }
 
+    /**
+     * 由问茶结算事务调用：结算记录、扣分流水与余额变动必须一起提交或一起回滚。
+     * 金额取结算记录当时的实际扣分，关联 ID 让后续退款能核对到原始扣分流水。
+     */
     @Transactional
-    public void prepareChat(Long userId, String requestId) {
+    public int deductChatForSettlement(Long userId, String requestId, int amount, Long settlementId) {
+        if (amount <= 0) throw new IllegalStateException("AI 问茶价格必须大于 0");
+        if (settlementId == null || settlementId <= 0) throw new IllegalStateException("缺少结算记录 ID");
         ensureAndLock(userId);
-        deduct(userId, properties.getChatCost(), PointType.AI_CHAT_DEBIT,
-                "ai-chat:" + userId + ":" + requestId, "AI 问茶扣除积分");
+        String key = "ai-chat:" + userId + ":" + requestId;
+        if (!deduct(userId, amount, PointType.AI_CHAT_DEBIT, key, "AI 问茶扣除积分", settlementId)) {
+            throw new BizException(CHAT_REQUEST_ALREADY_ACCEPTED, "这条问茶请求已受理，请勿重复提交");
+        }
+        return currentBalance(userId);
     }
 
     @Transactional
     public void refundBrewGuide(Long userId, String requestId) {
         refund(userId, properties.getBrewGuideCost(), PointType.AI_BREW_REFUND,
                 "ai-brew-refund:" + userId + ":" + requestId, "AI 泡法失败，积分已退回");
-    }
-
-    @Transactional
-    public void refundChat(Long userId, String requestId) {
-        refund(userId, properties.getChatCost(), PointType.AI_CHAT_REFUND,
-                "ai-chat-refund:" + userId + ":" + requestId, "AI 问茶失败，积分已退回");
     }
 
     public PointTransactionPageVO transactions(Long userId, long page, long pageSize) {
@@ -163,12 +167,18 @@ public class PointService {
         return transaction.getBalanceAfter();
     }
 
-    private void deduct(Long userId, int amount, PointType type, String key, String description) {
-        if (exists(key)) return;
+    private boolean deduct(Long userId, int amount, PointType type, String key, String description,
+                           Long relatedRecordId) {
+        if (exists(key)) return false;
         if (accountMapper.deductIfEnough(userId, amount) != 1) {
             throw new BizException(40902, "积分不足，请先领取积分或完成任务");
         }
-        record(userId, -amount, type, key, description, SUCCESS);
+        record(userId, -amount, type, key, description, SUCCESS, relatedRecordId);
+        return true;
+    }
+
+    private boolean deduct(Long userId, int amount, PointType type, String key, String description) {
+        return deduct(userId, amount, type, key, description, null);
     }
 
     private void refund(Long userId, int amount, PointType type, String key, String description) {
@@ -183,12 +193,18 @@ public class PointService {
     }
 
     private void record(Long userId, int amount, PointType type, String key, String description, String status) {
+        record(userId, amount, type, key, description, status, null);
+    }
+
+    private void record(Long userId, int amount, PointType type, String key, String description, String status,
+                        Long relatedRecordId) {
         UserPointTransaction transaction = new UserPointTransaction();
         transaction.setUserId(userId);
         transaction.setType(type.name());
         transaction.setChangeAmount(amount);
         transaction.setBalanceAfter(currentBalance(userId));
         transaction.setBusinessKey(key);
+        transaction.setRelatedRecordId(relatedRecordId);
         transaction.setStatus(status);
         transaction.setDescription(description);
         transactionMapper.insert(transaction);
@@ -224,8 +240,7 @@ public class PointService {
     }
 
     private void ensureAndLock(Long userId) {
-        ensure(userId);
-        accountMapper.lockByUserId(userId);
+        accountMapper.createOrLock(userId);
     }
 
     private void ensure(Long userId) {

@@ -52,7 +52,7 @@ class UserServiceTest {
         when(userMapper.selectById(1L)).thenReturn(user);
         when(questionnaireMapper.selectCount(any())).thenReturn(0L);
         CurrentUser.set(1L);
-        UserService service = new UserService(userMapper, questionnaireMapper);
+        UserService service = new UserService(userMapper, questionnaireMapper, mock(com.example.backend.analytics.region.RecommendRegionService.class));
 
         service.updateProfile(new ProfileUpdateRequest(null, "上海市", null, null));
 

@@ -22,6 +22,12 @@ public record ProfileUpdateRequest(
 
         @DecimalMin(value = "-90.0", message = "纬度必须在 -90 到 90 之间")
         @DecimalMax(value = "90.0", message = "纬度必须在 -90 到 90 之间")
-        BigDecimal latitude
+        BigDecimal latitude,
+        @Size(max = 64) String province,
+        @Pattern(regexp = "MANUAL|GPS") String locationSource,
+        @Pattern(regexp = "gcj02|wgs84") String coordinateSystem
 ) {
+    public ProfileUpdateRequest(String avatar, String city, BigDecimal longitude, BigDecimal latitude) {
+        this(avatar, city, longitude, latitude, null, null, null);
+    }
 }

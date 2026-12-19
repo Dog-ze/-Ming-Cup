@@ -10,6 +10,7 @@ import com.example.backend.admin.operationlog.AdminOperationLogService;
 import com.example.backend.common.BizException;
 import com.example.backend.entity.Tea;
 import com.example.backend.mapper.TeaMapper;
+import com.example.backend.mapper.TeaRecommendFeedbackMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +23,7 @@ public class AdminTeaService {
     private final AdminTeaMapper adminTeaMapper;
     private final TeaMapper teaMapper;
     private final AdminOperationLogService operationLogService;
+    private final TeaRecommendFeedbackMapper feedbackMapper;
 
     /**
      * 获取茶叶详情
@@ -135,7 +137,9 @@ public class AdminTeaService {
     @Transactional
     public void delete(Long id) {
         AdminTeaDetailVO current = detail(id);
+        // 先删除茶叶取得排他行锁，与提交反馈的茶行→反馈锁顺序一致。
         teaMapper.deleteById(id);
+        feedbackMapper.deleteByTeaId(id);
         operationLogService.recordCurrentAdmin("tea", "delete", id, Map.of(
                 "name", current.name(),
                 "category", current.category()

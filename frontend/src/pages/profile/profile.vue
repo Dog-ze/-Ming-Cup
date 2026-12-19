@@ -30,6 +30,8 @@
       <view class="section-card menu-card">
         <view class="menu-row" @tap="goPoints"><text>积分中心</text><text class="arrow">›</text></view>
         <view class="divider"></view>
+        <view class="menu-row" @tap="goFavorites"><text>我的收藏</text><text class="arrow">›</text></view>
+        <view class="divider"></view>
         <view class="menu-row" @tap="openEdit">
           <text>个人资料</text>
           <text class="arrow">›</text>
@@ -115,6 +117,7 @@ import { updateProfile, uploadAvatar } from '@/api/auth.js'
 import { reverseGeocode } from '@/api/location.js'
 import { getCurrentLocation, getLocationErrorMessage } from '@/utils/location.js'
 import { isAuthExpiredError } from '@/utils/api-error.js'
+import { authSessionVersion } from '@/utils/auth-session.js'
 import CityPicker from '@/components/city-picker/city-picker.vue'
 import TeaTabBar from '@/custom-tab-bar/index.vue'
 import { resolveImageUrl, toStoredImageUrl } from '@/utils/image-url.js'
@@ -131,8 +134,15 @@ const uploadingAvatar = ref(false)
 const locating = ref(false)
 const profile = computed(() => userStore.profile)
 const isLoggedIn = computed(() => userStore.isLoggedIn)
-const editForm = reactive({ avatar: null, city: '', longitude: null, latitude: null })
+const editForm = reactive({ avatar: null, city: '', longitude: null, latitude: null, province: null, locationSource: null, coordinateSystem: null })
 const cityPickerVisible = ref(false)
+
+watch(authSessionVersion, () => {
+  editing.value = false
+  cityPickerVisible.value = false
+  Object.assign(editForm, { avatar: null, city: '', longitude: null, latitude: null, province: null, locationSource: null, coordinateSystem: null })
+  setTabBarVisibility(true)
+}, { flush: 'sync' })
 
 watch(cityPickerVisible, visible => {
   // 城市选择框关闭时，它会恢复导航栏；资料编辑框仍打开则再次隐藏。
@@ -144,9 +154,11 @@ watch(cityPickerVisible, visible => {
 onShow(async () => {
   setActiveTabPath('/pages/profile/profile')
   if (!isLoggedIn.value) return
+  const session = authSessionVersion.value
   try {
     await userStore.refreshProfile()
   } catch (error) {
+    if (session !== authSessionVersion.value) return
     // 只有后端明确返回 401/40101 才退出登录；
     // 网络短暂失败时保留登录态，仅提示刷新失败，避免误清 token。
     if (isAuthExpiredError(error)) {
@@ -176,9 +188,14 @@ function goQuestionnaire() {
 }
 
 function goPoints() { uni.navigateTo({ url: '/pages/points/points' }) }
+function goFavorites() {
+  if (!userStore.isLoggedIn) return goLogin()
+  uni.navigateTo({ url: '/pages/favorites/favorites' })
+}
 
 function openEdit() {
   Object.assign(editForm, profile.value)
+  Object.assign(editForm, { province: null, locationSource: null, coordinateSystem: null })
   editing.value = true
   setTabBarVisibility(false)
 }
@@ -194,15 +211,19 @@ function chooseCity() {
 
 function chooseAvatar() {
   if (uploadingAvatar.value) return
+  const session = authSessionVersion.value
 
   uni.chooseImage({
     count: 1,
     sizeType: ['compressed'],
     sourceType: ['album', 'camera'],
     success: async ({ tempFilePaths }) => {
+      if (session !== authSessionVersion.value) return
       uploadingAvatar.value = true
       try {
-        editForm.avatar = await uploadAvatar(tempFilePaths[0])
+        const avatar = await uploadAvatar(tempFilePaths[0])
+        if (session !== authSessionVersion.value) return
+        editForm.avatar = avatar
         uni.showToast({ title: '头像已上传，请保存资料', icon: 'success' })
       } catch {
         // uploadAvatar 已提示失败原因；这里确保界面会恢复可操作状态。
@@ -216,12 +237,17 @@ function chooseAvatar() {
 async function useCurrentLocation() {
   if (locating.value) return
   locating.value = true
+  const session = authSessionVersion.value
   try {
     const location = await getCurrentLocation()
     const city = location.city || await reverseGeocode(location.longitude, location.latitude)
+    if (session !== authSessionVersion.value) return
     editForm.city = city
     editForm.longitude = location.longitude
     editForm.latitude = location.latitude
+    editForm.province = null
+    editForm.locationSource = 'GPS'
+    editForm.coordinateSystem = location.coordinateSystem || 'gcj02'
     uni.showToast({ title: `已定位为${city}，请保存资料`, icon: 'success' })
   } catch (error) {
     uni.showToast({ title: getLocationErrorMessage(error), icon: 'none', duration: 2500 })
@@ -247,28 +273,35 @@ async function saveProfile() {
   }
 
   saving.value = true
+  const session = authSessionVersion.value
   try {
     const savedForm = {
       // 数据库只保存 /uploads/... 相对地址，绝对域名由 App 运行时再拼。
       avatar: toStoredImageUrl(editForm.avatar) || null,
       city: editForm.city.trim(),
       longitude: optionalNumber(editForm.longitude),
-      latitude: optionalNumber(editForm.latitude)
+      latitude: optionalNumber(editForm.latitude),
+      province: editForm.province,
+      locationSource: editForm.locationSource,
+      coordinateSystem: editForm.coordinateSystem
     }
     const updated = await updateProfile(savedForm)
+    if (session !== authSessionVersion.value) return
 
     // 立即用本次保存的内容更新页面状态，不依赖重新请求个人资料。
     const latestProfile = {
       ...userStore.profile,
-      ...updated,
-      ...savedForm
+      ...savedForm,
+      ...updated
     }
     userStore.setProfile(latestProfile)
     locationStore.setLocation({
       city: savedForm.city,
       displayLabel: savedForm.city,
       longitude: savedForm.longitude,
-      latitude: savedForm.latitude
+      latitude: savedForm.latitude,
+      locationSource: 'CONFIRMED_PROFILE',
+      locationConfirmed: Boolean(updated.confirmedProvinceCode && updated.confirmedCityCode)
     })
     closeEdit()
     uni.showToast({ title: '资料已保存', icon: 'success' })
@@ -636,4 +669,3 @@ function logout() {
   margin-top: 0;
 }
 </style>
-

@@ -5,6 +5,7 @@ import com.example.backend.admin.operationlog.AdminOperationLogService;
 import com.example.backend.admin.auth.dto.AdminLoginRequest;
 import com.example.backend.admin.auth.vo.AdminLoginVO;
 import com.example.backend.admin.auth.vo.AdminProfileVO;
+import com.example.backend.auth.LoginRateLimiter;
 import com.example.backend.common.BizException;
 import com.example.backend.entity.AdminUser;
 import com.example.backend.mapper.AdminUserMapper;
@@ -25,12 +26,21 @@ public class AdminAuthService {
     private final AdminJwtService adminJwtService;
     private final AdminTokenRevocationService adminTokenRevocationService;
     private final AdminOperationLogService operationLogService;
+    private final LoginRateLimiter loginRateLimiter;
 
 
-    public AdminLoginVO login(AdminLoginRequest request) {
-        AdminUser admin = adminUserMapper.selectOne(new LambdaQueryWrapper<AdminUser>()
-                .eq(AdminUser::getUsername, request.username().trim()));
-        if (admin == null || !passwordEncoder.matches(request.password(), admin.getPasswordHash())) {
+    public AdminLoginVO login(AdminLoginRequest request, String remoteAddress) {
+        String username = request.username().trim();
+        try (LoginRateLimiter.Attempt attempt = loginRateLimiter.acquire(LoginRateLimiter.Realm.ADMIN, remoteAddress)) {
+            AdminUser admin = adminUserMapper.selectOne(new LambdaQueryWrapper<AdminUser>()
+                    .eq(AdminUser::getUsername, username));
+            String key = LoginRateLimiter.accountKey(admin == null ? null : admin.getId(), "username", username);
+            return attempt.authenticate(key, () -> authenticate(admin, request.password()));
+        }
+    }
+
+    private AdminLoginVO authenticate(AdminUser admin, String password) {
+        if (admin == null || !passwordEncoder.matches(password, admin.getPasswordHash())) {
             throw new BizException(40102, "账号或密码错误");
         }
         ensureEnabled(admin);

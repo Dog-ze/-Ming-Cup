@@ -30,9 +30,7 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class AdminStoreService {
-    private static final Set<String> TEA_CATEGORIES = Set.of(
-            "绿茶", "白茶", "黄茶", "青茶", "红茶", "黑茶", "花草"
-    );
+    private static final Set<String> TEA_CATEGORIES = com.example.backend.enums.TeaCategory.LABELS;
 
     private final PairingStoreMapper pairingStoreMapper;
     private final AdminOperationLogService operationLogService;
@@ -363,3 +361,4 @@ public class AdminStoreService {
     }
 
 }
+

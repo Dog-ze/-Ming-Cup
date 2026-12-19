@@ -7,6 +7,7 @@
  * 缓存立即失效，避免把上一个账号的数据展示给下一个人。
  */
 const STORAGE_KEY = 'record_list_cache'
+let invalidated = false
 
 function emptySession() {
   return { token: '', records: [], page: 1, total: 0 }
@@ -25,6 +26,7 @@ function readToken() {
  * 未登录、缓存不存在、或缓存属于其它账号时，返回空会话并顺手清掉过期缓存。
  */
 export function readRecordSession() {
+  if (invalidated) return emptySession()
   const token = readToken()
   if (!token) {
     clearRecordSession()
@@ -65,6 +67,7 @@ export function writeRecordSession({ records = [], page = 1, total = 0, expected
       page: Number(page) || 1,
       total: Number(total) || 0
     })
+    invalidated = false
   } catch {
     // 本地存储写失败只影响缓存，不影响页面已渲染的数据。
   }
@@ -74,9 +77,15 @@ export function writeRecordSession({ records = [], page = 1, total = 0, expected
  * 清空茶记缓存。退出登录、登录成功（换账号）时必须调用。
  */
 export function clearRecordSession() {
+  invalidated = true
   try {
-    uni.removeStorageSync(STORAGE_KEY)
+    try {
+      uni.removeStorageSync(STORAGE_KEY)
+    } catch {
+      uni.setStorageSync(STORAGE_KEY, '')
+    }
+    invalidated = false
   } catch {
-    // 忽略：缓存本来就不存在时无需处理。
+    // 删除和覆盖都失败时，本次运行中不再恢复旧缓存。
   }
 }

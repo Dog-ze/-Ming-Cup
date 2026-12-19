@@ -1,5 +1,9 @@
 package com.example.backend.admin.operationlog;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import com.example.backend.admin.auth.AdminAuthService;
 import com.example.backend.admin.auth.AdminJwtService;
 import com.example.backend.admin.pairing.AdminPairingRuleService;
@@ -49,6 +53,14 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class UnifiedOperationLogWiringTest {
+
+    @BeforeAll
+    static void initializeUserMetadata() {
+        if (TableInfoHelper.getTableInfo(User.class) == null) {
+            TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "m04"), User.class);
+        }
+    }
+
     @Mock
     private AdminOperationLogService operationLogService;
     @Mock
@@ -106,6 +118,11 @@ class UnifiedOperationLogWiringTest {
         user.setId(21L);
         user.setStatus(1);
         when(userMapper.selectById(21L)).thenReturn(user);
+        when(userMapper.update(ArgumentMatchers.<User>isNull(), any())).thenReturn(1);
+        User latest = new User();
+        latest.setId(21L);
+        latest.setStatus(0);
+        when(userMapper.selectOne(any())).thenReturn(latest);
         AdminCurrentUser.set(7L, Instant.now().plusSeconds(3600));
 
         userService.updateStatus(21L, 0);

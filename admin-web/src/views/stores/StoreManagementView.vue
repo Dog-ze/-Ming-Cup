@@ -1,5 +1,7 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { isCanceledAdminRequest } from '@/utils/request'
+import { adminViewSessionKey } from '@/stores/admin'
+import { inject, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   createStore,
@@ -11,6 +13,8 @@ import {
   updateStoreStatus,
   uploadStoreImage,
 } from '@/api/admin-stores'
+
+const viewSession = inject(adminViewSessionKey, null)
 
 const teaCategories = ['绿茶', '白茶', '黄茶', '青茶', '红茶', '黑茶', '花草']
 const filters = reactive({ keyword: '', status: undefined, promotionEnabled: undefined })
@@ -61,6 +65,7 @@ async function loadStores(resetPage = false) {
     table.value = data.list
     total.value = data.total
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '店铺列表加载失败')
   } finally {
     loading.value = false
@@ -86,6 +91,7 @@ async function openStoreEditor(row) {
       const store = await getStoreDetail(row.id)
       Object.assign(storeForm, { ...store, phone: store.phone ?? '' })
     } catch (error) {
+      if (isCanceledAdminRequest(error)) return
       ElMessage.error(error.message || '店铺详情加载失败')
       return
     }
@@ -123,10 +129,11 @@ function beforeCoverUpload(file) {
 
 async function uploadCover(option) {
   try {
-    storeForm.coverImage = await uploadStoreImage(option.file)
+    storeForm.coverImage = await uploadStoreImage(option.file, viewSession)
     option.onSuccess(storeForm.coverImage)
     ElMessage.success('封面上传成功')
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     option.onError(error)
     ElMessage.error(error.message || '封面上传失败')
   }
@@ -163,12 +170,13 @@ async function saveStore() {
   saving.value = true
   try {
     const payload = normalizeStorePayload()
-    if (editingId.value === null) await createStore(payload)
-    else await updateStore(editingId.value, payload)
+    if (editingId.value === null) await createStore(payload, viewSession)
+    else await updateStore(editingId.value, payload, viewSession)
     ElMessage.success('店铺资料已保存')
     storeDialogVisible.value = false
     await loadStores()
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '店铺保存失败')
   } finally {
     saving.value = false
@@ -180,10 +188,11 @@ async function changeStatus(row) {
   const action = status === 1 ? '上架' : '下架'
   try {
     await ElMessageBox.confirm(`确认${action}店铺“${row.storeName}”吗？`, `${action}店铺`, { type: 'warning' })
-    await updateStoreStatus(row.id, status)
+    await updateStoreStatus(row.id, status, viewSession)
     row.status = status
     ElMessage.success(`${action}成功`)
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || `${action}失败`)
   }
 }
@@ -195,11 +204,12 @@ async function removeStore(row) {
       '删除店铺',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     )
-    await deleteStore(row.id)
+    await deleteStore(row.id, viewSession)
     if (table.value.length === 1 && page.value > 1) page.value -= 1
-    await loadStores()
     ElMessage.success('店铺已删除')
+    await loadStores()
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || '删除店铺失败')
   }
 }
@@ -209,6 +219,7 @@ async function showDetail(id) {
     detail.value = await getStoreDetail(id)
     detailVisible.value = true
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '店铺详情加载失败')
   }
 }
@@ -226,6 +237,7 @@ async function openPromotion(row) {
     })
     promotionDialogVisible.value = true
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '推广设置加载失败')
   }
 }
@@ -244,11 +256,12 @@ async function savePromotion() {
       promotionScore: promotionForm.promotionEnabled === 1 ? Number(promotionForm.promotionScore) : 0,
       promotionStartAt: promotionForm.promotionEnabled === 1 ? promotionForm.promotionPeriod[0] : null,
       promotionEndAt: promotionForm.promotionEnabled === 1 ? promotionForm.promotionPeriod[1] : null,
-    })
+    }, viewSession)
     ElMessage.success('推广设置已保存')
     promotionDialogVisible.value = false
     await loadStores()
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '推广设置保存失败')
   } finally {
     saving.value = false

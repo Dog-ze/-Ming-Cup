@@ -1,5 +1,6 @@
 /** 当天有效、且与登录账号绑定的 AI 问茶临时记录。 */
 const STORAGE_KEY = 'ai_chat_session'
+let invalidated = false
 
 function readToken() {
   try {
@@ -14,8 +15,9 @@ function dateKey(now) {
   return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`
 }
 
-/** 仅恢复同一账号当天主动保存的聊天记录；其余情况立即清除。 */
+/** 仅恢复同一账号当天保存的聊天记录；其余情况立即清除。 */
 export function readAiChatSession({ now = new Date() } = {}) {
+  if (invalidated) return []
   const token = readToken()
   let cached = null
   try {
@@ -41,17 +43,25 @@ export function writeAiChatSession({ messages = [], expectedToken = '', now = ne
     uni.setStorageSync(STORAGE_KEY, {
       token,
       date: dateKey(now),
-      messages
+      // 固定写入时的快照，避免响应式对象或流式输出继续改变已保存的内容。
+      messages: JSON.parse(JSON.stringify(messages))
     })
+    invalidated = false
   } catch {
     // 缓存写入失败不影响当前页面中的聊天记录。
   }
 }
 
 export function clearAiChatSession() {
+  invalidated = true
   try {
-    uni.removeStorageSync(STORAGE_KEY)
+    try {
+      uni.removeStorageSync(STORAGE_KEY)
+    } catch {
+      uni.setStorageSync(STORAGE_KEY, '')
+    }
+    invalidated = false
   } catch {
-    // 缓存不存在或本地存储不可用时无需处理。
+    // 删除和覆盖都失败时，本次运行中不再恢复旧缓存。
   }
 }

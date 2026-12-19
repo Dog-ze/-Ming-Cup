@@ -7,14 +7,15 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
 @Component
 @AllArgsConstructor
 public class OpenMeteoClient {
+    private static final ZoneId WEATHER_ZONE = ZoneId.of("Asia/Shanghai");
     private final RestClient.Builder restClientBuilder;
 
     public GeoLocation geocode(String city) {
@@ -48,7 +49,7 @@ public class OpenMeteoClient {
                         .queryParam("latitude", latitude)
                         .queryParam("longitude", longitude)
                         .queryParam("current", "temperature_2m,relative_humidity_2m,weather_code")
-                        .queryParam("timezone", "Asia/Shanghai")
+                        .queryParam("timezone", WEATHER_ZONE.getId())
                         .build())
                 .retrieve()
                 .body(Map.class);
@@ -56,6 +57,8 @@ public class OpenMeteoClient {
         Map<?, ?> current = body == null ? null : (Map<?, ?>) body.get("current");
         if (current == null) throw new IllegalStateException("天气服务未返回实时数据");
 
+        var dataTime = LocalDateTime.parse(String.valueOf(current.get("time")))
+                .atZone(WEATHER_ZONE).toOffsetDateTime();
         BigDecimal temperature = new BigDecimal(String.valueOf(current.get("temperature_2m")));
         Integer humidity = Integer.valueOf(String.valueOf(current.get("relative_humidity_2m")));
         Integer weatherCode = Integer.valueOf(String.valueOf(current.get("weather_code")));
@@ -63,7 +66,7 @@ public class OpenMeteoClient {
         return new WeatherResponse(
                 city, longitude, latitude, temperature, humidity,
                 weatherText(weatherCode), climateTag(temperature, humidity),
-                "open-meteo", OffsetDateTime.now(ZoneOffset.ofHours(8))
+                "open-meteo", dataTime
         );
     }
 

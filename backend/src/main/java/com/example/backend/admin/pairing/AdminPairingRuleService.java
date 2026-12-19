@@ -27,7 +27,7 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class AdminPairingRuleService {
-    private static final Set<String> CATEGORIES = Set.of("绿茶", "白茶", "黄茶", "青茶", "红茶", "黑茶", "花草");
+    private static final Set<String> CATEGORIES = com.example.backend.enums.TeaCategory.LABELS;
     private final PairingRuleMapper pairingRuleMapper;
     private final AdminOperationLogService operationLogService;
     private final ObjectMapper objectMapper;
@@ -219,3 +219,4 @@ public class AdminPairingRuleService {
     }
 
 }
+

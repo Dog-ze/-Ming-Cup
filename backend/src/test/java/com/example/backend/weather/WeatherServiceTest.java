@@ -17,6 +17,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 
@@ -27,25 +28,30 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class WeatherServiceTest {
 
+    private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-01-01T12:00:00+08:00");
+    private static final Clock CLOCK = Clock.fixed(NOW.toInstant(), ZoneOffset.ofHours(8));
+
     @Mock
     private OpenMeteoClient openMeteoClient;
 
     @Mock
     private UserMapper userMapper;
 
+    private Cache<String, WeatherResponse> weatherCache;
+    private Cache<String, WeatherResponse> lastSuccessfulWeatherCache;
     private WeatherService weatherService;
 
     @BeforeEach
     void setUp() {
-        WeatherProperties properties = new WeatherProperties();
-        Cache<String, WeatherResponse> weatherCache = Caffeine.newBuilder().build();
-        Cache<String, WeatherResponse> lastSuccessfulWeatherCache = Caffeine.newBuilder().build();
+        weatherCache = Caffeine.newBuilder().build();
+        lastSuccessfulWeatherCache = Caffeine.newBuilder().build();
         weatherService = new WeatherService(
                 openMeteoClient,
-                properties,
+                new WeatherProperties(),
                 userMapper,
                 weatherCache,
-                lastSuccessfulWeatherCache
+                lastSuccessfulWeatherCache,
+                CLOCK
         );
     }
 
@@ -145,17 +151,7 @@ class WeatherServiceTest {
         BigDecimal longitude = new BigDecimal("120.1551");
         BigDecimal latitude = new BigDecimal("30.2741");
         WeatherResponse successfulWeather = weather("杭州市");
-        Cache<String, WeatherResponse> lastSuccessfulWeatherCache = Caffeine.newBuilder().build();
         lastSuccessfulWeatherCache.put("120.1551,30.2741", successfulWeather);
-
-        WeatherProperties properties = new WeatherProperties();
-        weatherService = new WeatherService(
-                openMeteoClient,
-                properties,
-                userMapper,
-                Caffeine.<String, WeatherResponse>newBuilder().build(),
-                lastSuccessfulWeatherCache
-        );
         when(openMeteoClient.fetch("杭州市", longitude, latitude))
                 .thenThrow(new RuntimeException("天气网站连接失败"));
 
@@ -172,17 +168,9 @@ class WeatherServiceTest {
         WeatherResponse expiredWeather = new WeatherResponse(
                 "杭州市", longitude, latitude, new BigDecimal("26.8"), 72,
                 "多云", "mild", "open-meteo",
-                OffsetDateTime.now(ZoneOffset.ofHours(8)).minusMinutes(361)
+                NOW.minusMinutes(361)
         );
-        Cache<String, WeatherResponse> lastSuccessfulWeatherCache = Caffeine.newBuilder().build();
         lastSuccessfulWeatherCache.put("120.1551,30.2741", expiredWeather);
-        weatherService = new WeatherService(
-                openMeteoClient,
-                new WeatherProperties(),
-                userMapper,
-                Caffeine.<String, WeatherResponse>newBuilder().build(),
-                lastSuccessfulWeatherCache
-        );
         when(openMeteoClient.fetch("杭州市", longitude, latitude))
                 .thenThrow(new RuntimeException("天气网站连接失败"));
 
@@ -192,22 +180,235 @@ class WeatherServiceTest {
         assertThat(result.temperature()).isEqualByComparingTo("22.0");
     }
 
+    @Test
+    void chatDoesNotUseDefaultCityOrProfileWhenGeocodingFails() {
+        when(openMeteoClient.geocode("泉州")).thenThrow(new RuntimeException("offline"));
+        assertThat(weatherService.getWeatherForChat("泉州", null, null)).isNull();
+        verifyNoInteractions(userMapper);
+        verify(openMeteoClient, never()).fetch(any(), any(), any());
+    }
+
+    @Test
+    void chatAllowsExplicitBeijingAndReusesFreshCache() {
+        var lon = new BigDecimal("116.4074");
+        var lat = new BigDecimal("39.9042");
+        var forecast = weather("北京市");
+        when(openMeteoClient.fetch("北京市", lon, lat)).thenReturn(forecast);
+        assertThat(weatherService.getWeatherForChat("北京市", lon, lat)).isEqualTo(forecast);
+        assertThat(weatherService.getWeatherForChat("北京市", lon, lat)).isEqualTo(forecast);
+        verify(openMeteoClient).fetch("北京市", lon, lat);
+    }
+
+    @Test
+    void chatRejectsExpiredObservations() {
+        var old = new WeatherResponse("泉州", BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN, 50,
+                "晴", "mild", "open-meteo", NOW.minusHours(2));
+        when(openMeteoClient.fetch("泉州", BigDecimal.ONE, BigDecimal.TEN)).thenReturn(old);
+        assertThat(weatherService.getWeatherForChat("泉州", BigDecimal.ONE, BigDecimal.TEN)).isNull();
+    }
+
+    @Test
+    void chatAcceptsMeasuredWeatherAtTheCacheBoundary() {
+        var lon = new BigDecimal("118.6");
+        var lat = new BigDecimal("24.9");
+        var atBoundary = weatherAt("泉州市", "open-meteo", NOW.minusMinutes(30));
+        when(openMeteoClient.fetch("泉州市", lon, lat)).thenReturn(atBoundary);
+
+        WeatherResponse result = weatherService.getWeatherForChat("泉州市", lon, lat);
+
+        assertThat(result).isSameAs(atBoundary);
+        assertThat(weatherService.isUsableForChat(result)).isTrue();
+    }
+
+    @Test
+    void chatRejectsMeasuredWeatherJustOutsideTheCacheBoundary() {
+        var lon = new BigDecimal("118.6");
+        var lat = new BigDecimal("24.9");
+        when(openMeteoClient.fetch("泉州市", lon, lat))
+                .thenReturn(weatherAt("泉州市", "open-meteo", NOW.minusMinutes(30).minusNanos(1)));
+
+        assertThat(weatherService.getWeatherForChat("泉州市", lon, lat)).isNull();
+    }
+
+    @Test
+    void chatRejectsFallbackWhenUpstreamFails() {
+        var lon = new BigDecimal("118.6");
+        var lat = new BigDecimal("24.9");
+        when(openMeteoClient.fetch("泉州市", lon, lat)).thenThrow(new RuntimeException("offline"));
+
+        assertThat(weatherService.getWeatherForChat("泉州市", lon, lat)).isNull();
+        assertThat(weatherService.getPublicWeather("泉州市", lon, lat).source()).isEqualTo("fallback");
+    }
+
+    @Test
+    void chatRejectsStaleCacheWhenUpstreamFails() {
+        var lon = new BigDecimal("118.6");
+        var lat = new BigDecimal("24.9");
+        lastSuccessfulWeatherCache.put("118.6,24.9", weather("泉州市"));
+        when(openMeteoClient.fetch("泉州市", lon, lat)).thenThrow(new RuntimeException("offline"));
+
+        assertThat(weatherService.getWeatherForChat("泉州市", lon, lat)).isNull();
+        assertThat(weatherService.getPublicWeather("泉州市", lon, lat).source()).isEqualTo("stale_cache");
+    }
+
+    @Test
+    void chatRejectsMeasuredWeatherMissingPromptFields() {
+        var lon = new BigDecimal("118.6");
+        var lat = new BigDecimal("24.9");
+        var missingWeatherText = new WeatherResponse(
+                "泉州市", lon, lat, new BigDecimal("26.8"), 72, " ", "mild", "open-meteo", NOW.minusMinutes(5));
+        when(openMeteoClient.fetch("泉州市", lon, lat)).thenReturn(missingWeatherText);
+
+        assertThat(weatherService.getWeatherForChat("泉州市", lon, lat)).isNull();
+    }
+
+    @Test
+    void chatUsesCurrentCityNameForSharedCoordinatesWithoutMutatingCache() {
+        var lon = new BigDecimal("118.6");
+        var lat = new BigDecimal("24.9");
+        var cached = weather("泉州市");
+        when(openMeteoClient.fetch("泉州市", lon, lat)).thenReturn(cached);
+
+        WeatherResponse first = weatherService.getWeatherForChat("泉州市", lon, lat);
+        WeatherResponse second = weatherService.getWeatherForChat("厦门", lon, lat);
+
+        assertThat(first.city()).isEqualTo("泉州市");
+        assertThat(second.city()).isEqualTo("厦门");
+        assertThat(second).isNotSameAs(first);
+        assertThat(second.temperature()).isEqualByComparingTo(cached.temperature());
+        assertThat(second.updatedAt()).isEqualTo(cached.updatedAt());
+        assertThat(weatherCache.getIfPresent("118.6,24.9")).isSameAs(cached);
+        assertThat(cached.city()).isEqualTo("泉州市");
+        verify(openMeteoClient, times(1)).fetch("泉州市", lon, lat);
+    }
+
+    @Test
+    void equivalentDecimalCoordinatesReuseFreshWeatherAndKeepTheRequestLabel() {
+        var lon = new BigDecimal("118.6");
+        var lat = new BigDecimal("24.9");
+        var cached = weather("泉州市");
+        when(openMeteoClient.fetch("泉州市", lon, lat)).thenReturn(cached);
+        weatherService.getWeatherForChat("泉州市", lon, lat);
+
+        var result = weatherService.getWeatherForChat("自选地点",
+                new BigDecimal("118.6000"), new BigDecimal("24.9000"));
+
+        assertThat(result).isNotNull();
+        assertThat(result.city()).isEqualTo("自选地点");
+        assertThat(result.temperature()).isEqualByComparingTo(cached.temperature());
+        verify(openMeteoClient, times(1)).fetch(any(), any(), any());
+    }
+
+    @Test
+    void equivalentDecimalCoordinatesReuseLastReadingWhenUpstreamFails() {
+        var lon = new BigDecimal("118.6");
+        var lat = new BigDecimal("24.9");
+        when(openMeteoClient.fetch(eq("泉州市"), any(), any())).thenReturn(weather("泉州市"));
+        weatherService.getPublicWeather("泉州市", lon, lat);
+        weatherCache.invalidateAll();
+        when(openMeteoClient.fetch(eq("自选地点"), any(), any())).thenThrow(new IllegalStateException("offline"));
+
+        var result = weatherService.getPublicWeather("自选地点",
+                new BigDecimal("118.6000"), new BigDecimal("24.9000"));
+
+        assertThat(result.source()).isEqualTo("stale_cache");
+        assertThat(result.city()).isEqualTo("自选地点");
+        assertThat(result.updatedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void publicWeatherLabelsOldUpstreamDataAsStale() {
+        var lon = new BigDecimal("118.6");
+        var lat = new BigDecimal("24.9");
+        when(openMeteoClient.fetch("泉州市", lon, lat))
+                .thenReturn(weatherAt("泉州市", "open-meteo", NOW.minusHours(2)));
+
+        var result = weatherService.getPublicWeather("泉州市", lon, lat);
+
+        assertThat(result.source()).isEqualTo("stale_cache");
+        assertThat(result.updatedAt()).isEqualTo(NOW.minusHours(2));
+    }
+
+    @Test
+    void refreshesCachedWeatherWhenTheReadingItselfHasExpired() {
+        var lon = new BigDecimal("118.6");
+        var lat = new BigDecimal("24.9");
+        var expired = weatherAt("泉州市", "open-meteo", NOW.minusMinutes(31));
+        var current = weatherAt("泉州市", "open-meteo", NOW.minusMinutes(1));
+        weatherCache.put("118.6,24.9", expired);
+        when(openMeteoClient.fetch("泉州市", lon, lat)).thenReturn(current);
+
+        assertThat(weatherService.getPublicWeather("泉州市", lon, lat).updatedAt())
+                .isEqualTo(current.updatedAt());
+    }
+
+    @Test
+    void publicWeatherIgnoresThreadIdentityEvenIfGeocodingFails() {
+        CurrentUser.set(42L);
+        when(openMeteoClient.geocode("未知")).thenThrow(new IllegalStateException("offline"));
+        when(openMeteoClient.fetch(eq("北京市"), any(), any())).thenReturn(weather("北京市"));
+        assertThat(weatherService.getPublicWeather("未知", null, null).city()).isEqualTo("北京市");
+        assertThat(CurrentUser.idOrNull()).isEqualTo(42L);
+        verifyNoInteractions(userMapper);
+    }
+
+    @Test
+    void publicWeatherAcceptsExplicitCityAndCoordinatesAndChecksRanges() {
+        CurrentUser.set(42L);
+        var lon = new BigDecimal("120.1551");
+        var lat = new BigDecimal("30.2741");
+        when(openMeteoClient.geocode("杭州")).thenReturn(new GeoLocation("杭州市", lon, lat));
+        when(openMeteoClient.fetch("杭州市", lon, lat)).thenReturn(weather("杭州市"));
+        assertThat(weatherService.getPublicWeather("杭州", null, null).city()).isEqualTo("杭州市");
+        assertThat(weatherService.getPublicWeather(null, lon, lat).city()).isEqualTo("当前位置");
+        assertThatThrownBy(() -> weatherService.getPublicWeather(null, lon, null))
+                .isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> weatherService.getPublicWeather(null, lon, BigDecimal.valueOf(91)))
+                .isInstanceOf(BizException.class);
+        verifyNoInteractions(userMapper);
+    }
+
+    @Test
+    void cachedForecastNeverCarriesAnotherRequestsLocationLabel() {
+        var lon = new BigDecimal("120.1551");
+        var lat = new BigDecimal("30.2741");
+        var a = new User();
+        a.setCity("用户甲自定义地点");
+        a.setLongitude(lon);
+        a.setLatitude(lat);
+        CurrentUser.set(42L);
+        when(userMapper.selectById(42L)).thenReturn(a);
+        when(openMeteoClient.fetch(a.getCity(), lon, lat)).thenReturn(weather(a.getCity()));
+        assertThat(weatherService.getWeather(null, null, null).city()).isEqualTo(a.getCity());
+        assertThat(weatherService.getPublicWeather("杭州", lon, lat).city()).isEqualTo("杭州");
+        weatherCache.invalidateAll();
+        when(openMeteoClient.fetch("杭州", lon, lat)).thenThrow(new IllegalStateException("offline"));
+        var stale = weatherService.getPublicWeather("杭州", lon, lat);
+        assertThat(stale.source()).isEqualTo("stale_cache");
+        assertThat(stale.city()).isEqualTo("杭州");
+        verify(userMapper, times(1)).selectById(42L);
+    }
+
     @AfterEach
     void clearCurrentUser() {
         CurrentUser.clear();
     }
 
     private WeatherResponse weather(String city) {
+        return weatherAt(city, "open-meteo", NOW);
+    }
+
+    private WeatherResponse weatherAt(String city, String source, OffsetDateTime updatedAt) {
         return new WeatherResponse(
                 city,
-                new BigDecimal("120.1551"),
-                new BigDecimal("30.2741"),
+                new BigDecimal("北京市".equals(city) ? "116.4074" : "120.1551"),
+                new BigDecimal("北京市".equals(city) ? "39.9042" : "30.2741"),
                 new BigDecimal("26.8"),
                 72,
                 "多云",
                 "mild",
-                "mock",
-                OffsetDateTime.now(ZoneOffset.ofHours(8))
+                source,
+                updatedAt
         );
     }
 }

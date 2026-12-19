@@ -9,7 +9,7 @@ test('用户管理 API 覆盖列表、详情和状态更新', async () => {
 
   assert.match(source, /request\.get\('\/admin\/users'/)
   assert.match(source, /request\.get\(`\/admin\/users\/\$\{id\}`\)/)
-  assert.match(source, /request\.put\(`\/admin\/users\/\$\{id\}\/status`, \{ status \}\)/)
+  assert.match(source, /request\.put\(`\/admin\/users\/\$\{id\}\/status`, \{ status \}, \{ adminSession \}\)/)
   assert.match(source, /grantUserPoints/)
   assert.match(source, /getUserPointConsumptions/)
   assert.match(source, /\/admin\/users\/\$\{id\}\/points\/consumptions/)

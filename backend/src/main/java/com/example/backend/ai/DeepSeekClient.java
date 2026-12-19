@@ -49,21 +49,21 @@ public class DeepSeekClient {
 
             List<?> choices = response == null ? null : (List<?>) response.get("choices");
             if (choices == null || choices.isEmpty() || !(choices.get(0) instanceof Map<?, ?> first)) {
-                throw new BizException(50301, "AI 服务未返回有效内容");
+                throw new DeepSeekException("EMPTY_RESPONSE", "AI 服务未返回有效内容");
             }
 
             Map<?, ?> message = (Map<?, ?>) first.get("message");
             String content = message == null ? null : String.valueOf(message.get("content"));
 
             if (content == null || content.isBlank() || "null".equals(content)) {
-                throw new BizException(50301, "AI 服务未返回有效内容");
+                throw new DeepSeekException("EMPTY_RESPONSE", "AI 服务未返回有效内容");
             }
 
             return content.trim();
         } catch (BizException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw new BizException(50301, "AI 服务暂时不可用，请稍后重试");
+            throw DeepSeekException.from(exception);
         }
     }
 
@@ -90,45 +90,53 @@ public class DeepSeekClient {
                     .body(requestBody)
                     .exchange((request, response) -> {
                         if (!response.getStatusCode().is2xxSuccessful()) {
-                            throw new BizException(50301, "AI 服务暂时不可用，请稍后重试");
+                            throw DeepSeekException.http(response.getStatusCode().value());
                         }
                         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                                 response.getBody(), StandardCharsets.UTF_8))) {
+                            boolean hasAnswer = false;
                             String line;
                             while ((line = reader.readLine()) != null) {
-                                consumeStreamLine(line, onDelta);
+                                if (!line.startsWith("data:")) continue;
+                                String payload = line.substring("data:".length()).trim();
+                                if ("[DONE]".equals(payload)) {
+                                    if (!hasAnswer) throw new DeepSeekException("EMPTY_RESPONSE", "AI 服务未返回有效内容");
+                                    return null;
+                                }
+                                if (payload.isEmpty()) continue;
+                                String text = readStreamText(payload);
+                                if (StringUtils.hasText(text)) {
+                                    onDelta.accept(text);
+                                    hasAnswer = true;
+                                }
                             }
+                            throw new DeepSeekException("STREAM_INTERRUPTED", "AI 回答中断，请稍后重试");
                         }
-                        return null;
                     });
         } catch (BizException exception) {
             throw exception;
         } catch (Exception exception) {
-            throw new BizException(50301, "AI 服务暂时不可用，请稍后重试");
+            throw DeepSeekException.from(exception);
         }
     }
 
-    private void consumeStreamLine(String line, Consumer<String> onDelta) {
-        if (!line.startsWith("data:")) {
-            return;
-        }
-        String payload = line.substring("data:".length()).trim();
-        if (payload.isEmpty() || "[DONE]".equals(payload)) {
-            return;
-        }
+    private String readStreamText(String payload) {
         try {
             Map<?, ?> event = objectMapper.readValue(payload, Map.class);
+            if (event.get("error") != null) throw new DeepSeekException("STREAM_ERROR", "AI 回答中断，请稍后重试");
             List<?> choices = (List<?>) event.get("choices");
             if (choices == null || choices.isEmpty() || !(choices.get(0) instanceof Map<?, ?> first)) {
-                return;
+                return null;
+            }
+            Object finishReason = first.get("finish_reason");
+            if (finishReason != null && !"stop".equals(finishReason)) {
+                throw DeepSeekException.incomplete(finishReason);
             }
             Map<?, ?> delta = (Map<?, ?>) first.get("delta");
             Object content = delta == null ? null : delta.get("content");
-            if (content instanceof String text && StringUtils.hasText(text)) {
-                onDelta.accept(text);
-            }
+            return content instanceof String text ? text : null;
         } catch (JacksonException exception) {
-            throw new BizException(50301, "AI 服务返回了无法识别的内容");
+            throw new DeepSeekException("INVALID_RESPONSE", "AI 服务返回了无法识别的内容");
         }
     }
 
@@ -136,7 +144,7 @@ public class DeepSeekClient {
         if (!StringUtils.hasText(aiProperties.getBaseUrl())
                 || !StringUtils.hasText(aiProperties.getApiKey())
                 || !StringUtils.hasText(aiProperties.getModel())) {
-            throw new BizException(50301, "AI 服务尚未完成配置");
+            throw new DeepSeekException("MISSING_CONFIG", "AI 服务尚未完成配置");
         }
     }
 }

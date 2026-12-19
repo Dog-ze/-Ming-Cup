@@ -1,6 +1,7 @@
 package com.example.backend.record.dto;
 
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -27,6 +28,7 @@ public record TeaRecordSaveRequest(
         String acquisitionMethod,
 
         @DecimalMin(value = "0.00", message = "价格不能小于 0")
+        @Digits(integer = 8, fraction = 2, message = "价格最多 8 位整数、2 位小数")
         BigDecimal price,
 
         @Min(value = 0, message = "水温必须在 0 到 100 之间")
@@ -46,6 +48,12 @@ public record TeaRecordSaveRequest(
                         regexp = "(?:/uploads/records/[0-9a-fA-F-]+\\.(?:jpg|png|webp)|https?://.+)",
                         message = "图片地址不正确"
                 ) String
-                > images
+                > images,
+
+        @Pattern(
+                regexp = "\\A[A-Za-z0-9_-]{8,64}\\z",
+                message = "幂等标识应为 8 到 64 位字母、数字、下划线或连字符"
+        )
+        String operationId
 ) {
 }

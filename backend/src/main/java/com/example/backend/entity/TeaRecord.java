@@ -28,6 +28,10 @@ public class TeaRecord {
     private Integer rating;
     private String comment;
     private String images;
+    @TableField("operation_id")
+    private String operationId;
+    @TableField("creation_fingerprint")
+    private byte[] creationFingerprint;
     @TableField("created_at")
     private LocalDateTime createdAt;
     @TableField("updated_at")

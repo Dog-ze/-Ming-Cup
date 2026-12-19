@@ -20,7 +20,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class PairingService {
     private static final String DISCLAIMER = "本内容仅供日常饮食参考，不构成医疗建议；如有不适请咨询专业人士。";
-    private static final Set<String> TEA_CATEGORIES = Set.of("绿茶", "白茶", "黄茶", "青茶", "红茶", "黑茶", "花草");
+    private static final Set<String> TEA_CATEGORIES = com.example.backend.enums.TeaCategory.LABELS;
 
     private final PairingRuleMapper pairingRuleMapper;
     private final ObjectMapper objectMapper;
@@ -99,3 +99,4 @@ public class PairingService {
     }
 
 }
+

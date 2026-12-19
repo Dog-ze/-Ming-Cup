@@ -1,7 +1,7 @@
 package com.example.backend.record;
 
 import com.example.backend.common.Result;
-import com.example.backend.common.UploadUrl;
+import com.example.backend.security.CurrentUser;
 import com.example.backend.record.vo.RecordImageUploadVO;
 import lombok.AllArgsConstructor;
 import org.springframework.http.MediaType;
@@ -22,8 +22,6 @@ public class RecordImageController {
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Result<RecordImageUploadVO> upload(@RequestPart("file") MultipartFile file) {
-        String fileName = recordImageService.store(file);
-        String url = UploadUrl.relative("/uploads/records/", fileName);
-        return Result.ok(new RecordImageUploadVO(url));
+        return Result.ok(recordImageService.store(file, CurrentUser.id()));
     }
 }

@@ -9,8 +9,7 @@
 - 根据天气、城市和用户偏好推荐茶叶
 - 茶叶知识库、茶食搭配与附近店铺推荐
 - 茶记记录与每日积分奖励
-- AI 泡法：生成泡茶方式与注意事项
-- AI 问茶：以流式对话形式推荐合适的茶
+- AI 问茶：以流式对话推荐茶叶，提供冲泡建议
 - 积分中心：每日领取积分、查看积分流水、AI 功能扣分
 - 后台管理：用户、积分、茶叶知识、茶食规则、店铺、操作日志等管理功能
 
@@ -36,8 +35,8 @@
 ### 1. 准备环境
 
 - JDK 17
-- MySQL 8 或兼容版本
-- Node.js 与 npm
+- MySQL 8
+- Node.js 与 npm，已用 Node.js 24 验证构建
 - DeepSeek API Key（使用 AI 功能时需要）
 - 高德地图 Web 服务 Key（使用天气、地理位置或店铺功能时需要）
 
@@ -62,9 +61,11 @@ backend/src/main/resources/application-local.example.yml
 | `DEEPSEEK_BASE_URL` | DeepSeek 服务地址，通常为 `https://api.deepseek.com` |
 | `DEEPSEEK_API_KEY` | DeepSeek API Key |
 | `DEEPSEEK_CHAT_MODEL` | DeepSeek 模型名称 |
-| `FLYWAY_ENABLED` | 是否执行数据库迁移；首次初始化或发布时设为 `true` |
+| `FLYWAY_ENABLED` | 首次初始化或升级时设为 `true`，当前版本需要迁移到 V15 |
 
 ### 3. 启动后端
+
+先创建独立的演示数据库并设置 `DB_URL`。首次启动时启用 Flyway，空库会从 V1 迁移到 V15。已有数据库的升级步骤见[发布检查清单](backend/deploy/release-checklist.md)。
 
 ```bash
 cd backend
@@ -82,9 +83,11 @@ cd backend
 
 ### 4. 启动用户端
 
+本机 H5 演示时，将 `frontend/.env.development.example` 复制为同目录的 `.env.development`，设置 `VITE_API_BASE_URL=http://127.0.0.1:8080`。真机连接时使用后端电脑的局域网地址。
+
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev:h5
 ```
 
@@ -94,28 +97,23 @@ npm run dev:h5
 
 ```bash
 cd admin-web
-npm install
+npm ci
 npm run dev
 ```
 
-管理后台的开发地址以终端输出为准。
+管理后台默认运行在 `http://localhost:5174`，开发代理会转发请求到本机的 8080 端口。新建演示库后，后台登录需要单独在 `admin_user` 表中准备启用的管理员账号，`password_hash` 保存用 BCrypt 生成的密码哈希。
+
+演示前可先用用户端注册账号、完成问卷、发起问茶并保存茶记，再用管理员账号查看用户和操作日志。
 
 ## 测试与构建
 
-```bash
-# 后端测试
-cd backend
-.\mvnw.cmd test
+在各模块目录分别执行对应命令。
 
-# 管理后台测试与构建
-cd admin-web
-npm test
-npm run build
-
-# 用户端 H5 构建
-cd frontend
-npm run build:h5
-```
+| 模块 | 命令 |
+| --- | --- |
+| 后端测试（Windows PowerShell） | `.\mvnw.cmd test` |
+| 管理台测试和构建 | `npm test`、`npm run build` |
+| 用户端测试和 H5 构建 | `node --test test/*.test.mjs`、`npm run build:h5` |
 
 ## 安全说明
 

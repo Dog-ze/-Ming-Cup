@@ -31,7 +31,9 @@ public record UserProfileResponse(
         /**
          * 问卷是否完成
          */
-        boolean questionnaireCompleted
+        boolean questionnaireCompleted,
+        String confirmedProvinceCode,
+        String confirmedCityCode
 ) {
     /**
      * 将 User 实体对象转换为 UserProfileResponse VO 对象。
@@ -43,7 +45,8 @@ public record UserProfileResponse(
     public static UserProfileResponse from(User user, boolean questionnaireCompleted) {
         return new UserProfileResponse(
                 user.getId(), user.getUsername(), user.getAvatar(), user.getCity(),
-                user.getLongitude(), user.getLatitude(), questionnaireCompleted
+                user.getLongitude(), user.getLatitude(), questionnaireCompleted,
+                user.getConfirmedProvinceCode(), user.getConfirmedCityCode()
         );
     }
 }

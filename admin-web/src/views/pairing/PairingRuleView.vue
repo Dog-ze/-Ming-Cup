@@ -1,9 +1,13 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { isCanceledAdminRequest } from '@/utils/request'
+import { adminViewSessionKey } from '@/stores/admin'
+import { inject, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { uploadAdminImage } from '@/api/admin-images'
 import { createPairingRule, deletePairingRule, getPairingRule, getPairingRulePage, updatePairingRule } from '@/api/admin-pairing-rules'
 import { resolveAdminImageUrl } from '@/utils/image-url'
+
+const viewSession = inject(adminViewSessionKey, null)
 
 const categories = ['绿茶', '白茶', '黄茶', '青茶', '红茶', '黑茶', '花草']
 const filters = reactive({ teaCategory: '' })
@@ -36,6 +40,7 @@ async function loadRules(resetPage = false) {
     table.value = data.list
     total.value = data.total
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '规则列表加载失败')
   } finally {
     loading.value = false
@@ -64,6 +69,7 @@ async function openEditor(row) {
       const detail = await getPairingRule(row.id)
       Object.assign(form, { ...detail, foods: normalizeFoods(detail.foods) })
     } catch (error) {
+      if (isCanceledAdminRequest(error)) return
       ElMessage.error(error.message || '规则详情加载失败')
       return
     }
@@ -88,11 +94,12 @@ function removeFood(name) {
 
 async function uploadFoodImage(option, food) {
   try {
-    const data = await uploadAdminImage('pairing-food', option.file)
+    const data = await uploadAdminImage('pairing-food', option.file, viewSession)
     food.imageUrl = data.imageUrl
     option.onSuccess(data)
     ElMessage.success(`${food.name}图片上传成功`)
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     option.onError(error)
     ElMessage.error(error.message || '食品图片上传失败')
   }
@@ -107,12 +114,13 @@ async function save() {
   if (!valid) return
   saving.value = true
   try {
-    if (editingId.value === null) await createPairingRule(form)
-    else await updatePairingRule(editingId.value, form)
+    if (editingId.value === null) await createPairingRule(form, viewSession)
+    else await updatePairingRule(editingId.value, form, viewSession)
     ElMessage.success('保存成功')
     dialogVisible.value = false
     await loadRules()
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '保存失败')
   } finally {
     saving.value = false
@@ -126,10 +134,11 @@ async function removeRule(row) {
       '删除规则',
       { type: 'warning' },
     )
-    await deletePairingRule(row.id)
+    await deletePairingRule(row.id, viewSession)
     ElMessage.success('删除成功')
     await loadRules()
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || '删除失败')
   }
 }

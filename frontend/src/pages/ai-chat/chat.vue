@@ -8,9 +8,47 @@
     </view>
 
     <scroll-view class="message-list" :scroll-y="messages.length > 1" :scroll-into-view="scrollTarget">
-      <view v-for="message in messages" :id="`message-${message.id}`" :key="message.id" class="message-row" :class="message.role">
-        <view class="message-bubble">
-          <text>{{ message.content || (message.role === 'assistant' && sending ? '正在思考…' : '') }}</text>
+      <view v-for="(message, index) in messages" :id="`message-${message.id}`" :key="message.id" class="message-row" :class="message.role">
+        <view class="message-bubble" :class="{ 'error-bubble': message.errorCode }">
+          <AiBrewCard v-if="message.role === 'assistant' && message.brewCard && !message.pending && !message.errorCode"
+                      :card="message.brewCard" :message-id="message.id" />
+          <text class="message-content">{{ message.content || (message.role === 'assistant' && sending ? '正在思考…' : '') }}</text>
+          <view
+            v-if="message.role === 'assistant' && !message.errorCode && !message.pending && message.recommendCards?.length"
+            class="recommend-cards"
+          >
+            <AiTeaCard
+              v-for="card in message.recommendCards"
+              :key="card.teaId"
+              :card="card"
+              :favorite="isFavorite(card.teaId)"
+              :favorite-pending="pendingId === card.teaId"
+              :favorite-busy="pendingId !== null"
+              :favorite-loading="statusLoading"
+              :favorite-ready="statusReady"
+              :logged-in="userStore.isLoggedIn"
+              @details="showTeaDetail"
+              @brew="fillBrewQuestion"
+              @favorite="handleFavorite"
+              :feedback="getFeedback(card.teaId)"
+              :feedback-ready="feedbackReady"
+              :feedback-busy="feedbackLoading || pendingFeedbackId !== null || sending"
+              @feedback="handleRecommendFeedback"
+              @feedback-retry="loadFeedbackStatus"
+            />
+          </view>
+          <AiAnswerSources
+            v-if="message.role === 'assistant' && !message.pending && !message.errorCode && message.sources?.length"
+            :sources="message.sources"
+          />
+          <AiFollowUps
+            v-if="index === messages.length - 1 && message.role === 'assistant' && !sending && !message.pending && !message.errorCode && message.followUps?.length"
+            :items="message.followUps"
+            :disabled="sending"
+            @select="fillFollowUp"
+          />
+          <button v-if="message.errorCode === 'INSUFFICIENT_POINTS'" class="points-button"
+                  :disabled="sending" @tap="goPoints">前往积分中心</button>
         </view>
       </view>
     </scroll-view>
@@ -24,36 +62,75 @@
         placeholder="例如：下午容易犯困，适合喝什么茶？"
         auto-height
       />
-      <button class="send-button" :disabled="sending || !draft.trim()" @tap="sendQuestion">
+      <button class="send-button" :disabled="sending || pendingFeedbackId !== null || !draft.trim()" @tap="sendQuestion">
         {{ sending ? '生成中' : '发送' }}
       </button>
     </view>
+    <TeaDetailPopup :visible="detailTea !== null" :tea="detailTea" @close="closeTeaDetail" />
   </view>
 </template>
 
 <script setup>
-import { nextTick, ref } from 'vue'
-import { onBackPress, onLoad, onUnload } from '@dcloudio/uni-app'
+import { nextTick, reactive, ref, provide, watch } from 'vue'
+import { onBackPress, onLoad, onUnload, onShow, onHide } from '@dcloudio/uni-app'
+import { BREW_TIMER_KEY, useBrewTimer } from './useBrewTimer.js'
 import { streamAiChat } from '@/api/ai-chat.js'
 import { useLocationStore } from '@/store/location.js'
 import { useUserStore } from '@/store/user.js'
 import { formatBrewGuideText } from '@/utils/ai-text.mjs'
-import { authToken } from '@/utils/auth-session.js'
+import { normalizeRecommendCards } from '@/utils/ai-tea-card.mjs'
+import { authToken, authSessionVersion } from '@/utils/auth-session.js'
 import { readAiChatSession, writeAiChatSession, clearAiChatSession } from '@/utils/ai-chat-session.js'
 import { createOperationId } from '@/utils/operation-id.mjs'
+import { useTeaFavorite } from '@/composables/useTeaFavorite.js'
+import { useTeaRecommendFeedback } from '@/composables/useTeaRecommendFeedback.js'
+import AiBrewCard from './AiBrewCard.vue'
+import AiTeaCard from './AiTeaCard.vue'
+import AiFollowUps from './AiFollowUps.vue'
+import AiAnswerSources from './AiAnswerSources.vue'
+import { normalizeAnswerSources } from '@/utils/ai-answer-sources.mjs'
+import { normalizeFollowUps, appendFollowUp } from '@/utils/ai-follow-ups.mjs'
+import TeaDetailPopup from '@/components/tea-detail-popup/tea-detail-popup.vue'
 
 const locationStore = useLocationStore()
 const userStore = useUserStore()
+const brewTimer = useBrewTimer()
+provide(BREW_TIMER_KEY, brewTimer)
 const draft = ref('')
 const sending = ref(false)
 const scrollTarget = ref('')
-const initialMessage = { id: 1, role: 'assistant', content: '你好，我可以根据你的状态、天气和饮茶习惯推荐合适的茶。' }
+const detailTea = ref(null)
+const initialMessage = {
+  id: 1,
+  role: 'assistant',
+  content: '你好，我可以根据你的状态、天气和饮茶习惯推荐合适的茶。',
+  brewCard: null, recommendCards: [], followUps: [], sources: []
+}
 const messages = ref([initialMessage])
+function favoriteCandidates() {
+  const seen = new Set()
+  const cards = []
+  for (const message of messages.value) {
+    for (const card of message.recommendCards || []) {
+      if (!card || seen.has(card.teaId)) continue
+      seen.add(card.teaId)
+      cards.push(card)
+    }
+  }
+  return cards
+}
+const { isFavorite, pendingId, statusReady, statusLoading, loadFavoriteStatus, toggleFavorite } =
+  useTeaFavorite(favoriteCandidates, { operationSource: 'UNKNOWN' })
+const { getFeedback, feedbackLoading, feedbackReady, pendingFeedbackId, loadFeedbackStatus, toggleFeedback } =
+  useTeaRecommendFeedback(favoriteCandidates)
 let nextMessageId = 2
 let activeRequest = null
 let midnightTimer = null
 let leaving = false
 let leaveConfirmed = false
+// 账号、午夜或离开页面后，旧请求的迟到回包不得恢复已清除的记录。
+let conversationEpoch = 0
+let conversationDate = new Date().toDateString()
 
 onLoad(() => {
   locationStore.restore()
@@ -61,34 +138,148 @@ onLoad(() => {
   scheduleMidnightExpiry()
 })
 
+onShow(() => {
+  brewTimer.show()
+  loadFavoriteStatus()
+  loadFeedbackStatus()
+  if (conversationDate !== new Date().toDateString()) expireChatAtMidnight()
+})
+
+watch(authSessionVersion, () => {
+  // 账号切换时，不能继续发送旧账号的对话和推荐卡片。
+  conversationEpoch++
+  activeRequest?.abort()
+  activeRequest = null
+  sending.value = false
+  draft.value = ''
+  brewTimer.clear()
+  clearAiChatSession()
+  detailTea.value = null
+  messages.value = [{ ...initialMessage }]
+  nextMessageId = 2
+  leaving = false
+  loadFavoriteStatus()
+}, { flush: 'sync' })
+
+onHide(() => {
+  brewTimer.hide()
+})
+
 onUnload(() => {
+  conversationEpoch++
   activeRequest?.abort()
   clearTimeout(midnightTimer)
+  brewTimer.destroy()
 })
 
 onBackPress(() => {
+  if (detailTea.value) {
+    detailTea.value = null
+    return true
+  }
   if (leaveConfirmed) return false
   requestExit()
   return true
 })
 
-async function sendQuestion() {
+function goPoints() {
+  if (!sending.value) uni.navigateTo({ url: '/pages/points/points' })
+}
+
+function normalizeBrewCard(value) {
+  if (!value || typeof value.teaName !== 'string') return null
+  const teaName = value.teaName.trim()
+  if (!teaName) return null
+
+  const brewTemp = Number.isInteger(value.brewTemp) &&
+    value.brewTemp > 0 && value.brewTemp <= 100 ? value.brewTemp : null
+  const brewTime = Number.isInteger(value.brewTime) && value.brewTime > 0 ? value.brewTime : null
+  return brewTemp === null && brewTime === null ? null : { teaName, brewTemp, brewTime }
+}
+
+// 仅将成功完成的问答对传给模型，错误气泡只保留在本地页面。
+function buildHistory() {
+  const turns = []
+  for (let i = 1; i < messages.value.length; i++) {
+    const question = messages.value[i - 1]
+    const answer = messages.value[i]
+    if (question.role !== 'user' || answer.role !== 'assistant' || answer.errorCode ||
+        answer.pending || !question.content?.trim()) continue
+    const card = normalizeBrewCard(answer.brewCard)
+    // 保留用户看过的卡片内容，帮助识别指代。后端仍按本轮茶库资料回答。
+    const cardText = card ? [
+      `${card.teaName} · 冲泡建议`,
+      card.brewTemp == null ? '' : `建议水温 ${card.brewTemp}℃`,
+      card.brewTime == null ? '' : `建议浸泡 ${card.brewTime} 秒`
+    ].filter(Boolean).join('\n') : ''
+    const content = [cardText, answer.content?.trim()].filter(Boolean).join('\n')
+    if (content) turns.push(question, { role: 'assistant', content })
+  }
+  return turns.slice(-8).map(({ role, content }) => ({ role, content: content.slice(0, 2000) }))
+}
+
+// 与近期问答窗口保持一致：只收集成功完成的四轮对话中的推荐卡片。
+function buildPreviousRecommendedTeaIds() {
+  const completed = []
+  for (let i = 1; i < messages.value.length; i++) {
+    const question = messages.value[i - 1]
+    const answer = messages.value[i]
+    if (question.role !== 'user' || answer.role !== 'assistant' || answer.errorCode ||
+        answer.pending || !question.content?.trim() ||
+        (!answer.content?.trim() && !normalizeBrewCard(answer.brewCard))) continue
+    completed.push(answer)
+  }
+  const ids = new Set()
+  for (const answer of completed.slice(-4)) {
+    for (const card of normalizeRecommendCards(answer.recommendCards)) {
+      if (Number.isSafeInteger(card.teaId) && card.teaId > 0) ids.add(card.teaId)
+    }
+  }
+  return Array.from(ids).slice(-24)
+}
+
+function sendQuestion() {
   const question = draft.value.trim()
-  if (!question || sending.value) return
+  if (!question || sending.value || pendingFeedbackId.value !== null) return
+  if (leaving || leaveConfirmed) return
   if (!userStore.isLoggedIn) {
     uni.navigateTo({ url: '/pages/login/login?redirect=%2Fpages%2Fai-chat%2Fchat' })
     return
   }
 
+  if (conversationDate !== new Date().toDateString()) expireChatAtMidnight()
+  const history = buildHistory()
+  const previousRecommendedTeaIds = buildPreviousRecommendedTeaIds()
+  const previousAnswer = messages.value.slice().reverse()
+    .find(m => m.role === 'assistant' && !m.pending && !m.errorCode)
+  const recommendationState = previousAnswer?.recommendationState
+  const adjacentRecommendation = !!recommendationState && previousAnswer === messages.value[messages.value.length - 1]
+  const sendVersion = authSessionVersion.value
+  const sendEpoch = conversationEpoch
   const userMessage = { id: nextMessageId++, role: 'user', content: question }
-  const assistantMessage = { id: nextMessageId++, role: 'assistant', content: '' }
+  const assistantMessage = reactive({
+    id: nextMessageId++, role: 'assistant', content: '', pending: true, errorCode: '',
+    brewCard: null, recommendCards: [], followUps: [], sources: []
+  })
   messages.value.push(userMessage, assistantMessage)
   draft.value = ''
   sending.value = true
   scrollTo(assistantMessage.id)
+  // 在发出网络请求之前保存问题，刷新时可保留已完成的聊天和本次问题。
+  saveChatSession()
 
   const requestData = {
     message: question,
+    history,
+    previousRecommendedTeaIds,
+    supportsRecommendationState: true,
+    adjacentRecommendation,
+    recommendationState,
+    supportsBrewCard: true,
+    supportsRecommendCards: true,
+    supportsFollowUps: true,
+    supportsSources: true,
+    locationConfirmed: locationStore.locationConfirmed === true,
     city: locationStore.city,
     requestId: createOperationId('chat')
   }
@@ -97,36 +288,76 @@ async function sendQuestion() {
     requestData.latitude = locationStore.latitude
   }
 
-  activeRequest = streamAiChat(requestData, {
+  function finish() {
+    assistantMessage.pending = false
+    sending.value = false
+    activeRequest = null
+    saveChatSession()
+    scrollTo(assistantMessage.id)
+  }
+
+  const task = streamAiChat(requestData, {
     onEvent(event) {
+      if (sendVersion !== authSessionVersion.value || sendEpoch !== conversationEpoch || !assistantMessage.pending) return false
+      if (conversationDate !== new Date().toDateString()) {
+        expireChatAtMidnight()
+        return false
+      }
       if (event.event === 'delta') {
         assistantMessage.content += event.data?.content || ''
         scrollTo(assistantMessage.id)
       }
       if (event.event === 'done') {
-        assistantMessage.content = formatBrewGuideText(assistantMessage.content)
-        sending.value = false
-        activeRequest = null
-      }
-      if (event.event === 'error') {
-        assistantMessage.content = event.data?.message || 'AI 服务暂时不可用，请稍后重试'
-        sending.value = false
-        activeRequest = null
-      }
-    },
-    onFinished() {
-      if (sending.value) {
-        assistantMessage.content = formatBrewGuideText(assistantMessage.content)
-        sending.value = false
-        activeRequest = null
+        // 先完整解析元数据，再一次性提交，避免异常时留下部分成功状态。
+        Object.assign(assistantMessage, {
+          content: formatBrewGuideText(assistantMessage.content),
+          brewCard: normalizeBrewCard(event.data?.brewCard),
+          recommendCards: normalizeRecommendCards(event.data?.recommendCards),
+          recommendationState: event.data?.recommendationState || null,
+          followUps: normalizeFollowUps(event.data?.followUps),
+          sources: normalizeAnswerSources(event.data?.sources)
+        })
+        finish()
+        if (assistantMessage.recommendCards.length) loadFavoriteStatus()
       }
     },
-    onError(message) {
+    onError({ code, message, authInvalidated }) {
+      if (authInvalidated) {
+        // 仅本次认证失效触发游客会话时提示一次，旧会话回调保持静默。
+        if (authSessionVersion.value === sendVersion + 1 && !authToken.value) {
+          uni.showToast({ title: message, icon: 'none' })
+        }
+        return
+      }
+      if (sendVersion !== authSessionVersion.value) return
+      if (sendEpoch !== conversationEpoch || !assistantMessage.pending) return
+      if (conversationDate !== new Date().toDateString()) {
+        expireChatAtMidnight()
+        return
+      }
+      assistantMessage.brewCard = null
+      assistantMessage.recommendCards = []
+      assistantMessage.recommendationState = null
+      assistantMessage.followUps = []
+      assistantMessage.sources = []
+      if (code === 'RECOMMENDATION_EXPIRED' || code === 'RECOMMENDATION_LIMIT') {
+        // 仅清除失效的推荐凭证及其按钮，保留文字、卡片和其他追问。
+        for (const row of messages.value) {
+          if (row.role !== 'assistant') continue
+          row.recommendationState = null
+          row.followUps = (row.followUps || []).filter(item => !item.question?.startsWith('调整推荐：'))
+        }
+      }
+      assistantMessage.errorCode = code
       assistantMessage.content = message
-      sending.value = false
-      activeRequest = null
+      finish()
+    },
+    onSettlementUnconfirmed() {
+      if (sendVersion !== authSessionVersion.value || sendEpoch !== conversationEpoch) return
+      uni.showToast({ title: '回答已显示，积分确认暂未送达，网络恢复后会重试。', icon: 'none', duration: 3000 })
     }
   })
+  if (sendVersion === authSessionVersion.value && sendEpoch === conversationEpoch && assistantMessage.pending) activeRequest = task
 }
 
 function scrollTo(messageId) {
@@ -135,11 +366,37 @@ function scrollTo(messageId) {
   })
 }
 
+function interruptPendingAnswer(message) {
+  if (message.role !== 'assistant' || !message.pending) return message
+  return {
+    ...message,
+    content: '本次回答已中断，你可以重新发送问题。',
+    pending: false,
+    errorCode: 'STREAM_INTERRUPTED',
+    brewCard: null,
+    recommendCards: [],
+    recommendationState: null,
+    followUps: [],
+    sources: []
+  }
+}
+
 function restoreChatSession() {
   const savedMessages = readAiChatSession()
   if (!savedMessages.length) return
 
-  messages.value = savedMessages
+  messages.value = savedMessages.map(savedMessage => {
+    const message = interruptPendingAnswer(savedMessage)
+    const canShowCards = message.role === 'assistant' && !message.errorCode && !message.pending
+    return {
+      ...message,
+      brewCard: canShowCards ? normalizeBrewCard(message.brewCard) : null,
+      recommendCards: canShowCards ? normalizeRecommendCards(message.recommendCards) : [],
+      recommendationState: canShowCards ? message.recommendationState || null : null,
+      followUps: canShowCards ? normalizeFollowUps(message.followUps) : [],
+      sources: canShowCards ? normalizeAnswerSources(message.sources) : []
+    }
+  })
   nextMessageId = savedMessages.reduce((maxId, message) => Math.max(maxId, Number(message.id) || 0), 0) + 1
   scrollTo(savedMessages[savedMessages.length - 1].id)
 }
@@ -148,11 +405,19 @@ function hasConversation() {
   return messages.value.some((message) => message.role === 'user')
 }
 
+function saveChatSession() {
+  if (leaveConfirmed || !authToken.value || !hasConversation() || conversationDate !== new Date().toDateString()) return
+  writeAiChatSession({ messages: messages.value, expectedToken: authToken.value })
+}
+
 function requestExit() {
   if (leaving) return
 
+  const exitEpoch = ++conversationEpoch
   activeRequest?.abort()
   activeRequest = null
+  sending.value = false
+  messages.value = messages.value.map(interruptPendingAnswer)
 
   if (!hasConversation()) {
     clearAiChatSession()
@@ -167,23 +432,28 @@ function requestExit() {
     confirmText: '保留',
     cancelText: '不保留',
     success({ confirm }) {
+      if (exitEpoch !== conversationEpoch) return
       if (confirm) {
-        writeAiChatSession({ messages: messages.value, expectedToken: authToken.value })
+        saveChatSession()
       } else {
         clearAiChatSession()
       }
       leavePage()
     },
     fail() {
-      leaving = false
+      if (exitEpoch === conversationEpoch) {
+        leaving = false
+        saveChatSession()
+      }
     }
   })
 }
 
 function leavePage() {
+  leaveConfirmed = true
+  conversationEpoch++
   activeRequest?.abort()
   activeRequest = null
-  leaveConfirmed = true
   uni.navigateBack()
 }
 
@@ -196,12 +466,83 @@ function scheduleMidnightExpiry() {
 }
 
 function expireChatAtMidnight() {
+  conversationEpoch++
+  conversationDate = new Date().toDateString()
   activeRequest?.abort()
   activeRequest = null
+  sending.value = false
+  leaving = false
+  brewTimer.clear()
   clearAiChatSession()
+  detailTea.value = null
   messages.value = [{ ...initialMessage }]
   nextMessageId = 2
+  loadFavoriteStatus()
   scheduleMidnightExpiry()
+}
+
+function showTeaDetail(card) {
+  if (card) detailTea.value = card
+}
+
+function closeTeaDetail() {
+  detailTea.value = null
+}
+
+function handleRecommendFeedback(event) {
+  if (!event?.teaId || sending.value) return
+  if (!userStore.isLoggedIn) {
+    uni.navigateTo({ url: '/pages/login/login?redirect=%2Fpages%2Fai-chat%2Fchat' })
+    return
+  }
+  toggleFeedback(event.teaId, event.value)
+}
+
+function handleFavorite(card) {
+  if (!card?.teaId) return
+  if (!userStore.isLoggedIn) {
+    uni.navigateTo({ url: '/pages/login/login?redirect=%2Fpages%2Fai-chat%2Fchat' })
+    return
+  }
+  toggleFavorite(card.teaId)
+}
+
+// 仅更新草稿，发送及扣分仍由原来的发送按钮触发。
+function fillFollowUp(item) {
+  if (sending.value || !item?.question) return
+  const result = appendFollowUp(draft.value, item.question)
+  if (!result.success) {
+    if (result.reason === 'INVALID') return
+    if (result.reason === 'DRAFT') {
+      uni.showToast({ title: '请先发送或清空当前草稿', icon: 'none' })
+      return
+    }
+    const title = result.reason === 'DUPLICATE' ? '该问题已在输入框中' : '输入框已满，请先发送或清空'
+    uni.showToast({ title, icon: 'none' })
+    return
+  }
+  draft.value = result.value
+  uni.showToast({ title: '已填入输入框，请确认后发送', icon: 'none' })
+}
+
+function fillBrewQuestion(card) {
+  if (sending.value || !card?.name) return
+
+  const question = `${card.name}怎么泡？`
+  const current = draft.value.trim()
+
+  if (!current) {
+    draft.value = question
+  } else {
+    const next = `${current}\n${question}`
+    if (next.length > 1000) {
+      uni.showToast({ title: '输入框已满，请先发送或清空', icon: 'none' })
+      return
+    }
+    draft.value = next
+  }
+
+  uni.showToast({ title: '已填入输入框，请确认后发送', icon: 'none' })
 }
 </script>
 
@@ -221,6 +562,8 @@ function expireChatAtMidnight() {
 .page-title,
 .page-note,
 .message-bubble text { display: block; }
+.message-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+.recommend-cards { margin-top: 16rpx; white-space: normal; }
 .eyebrow { color: #8daa98; font-size: 24rpx; letter-spacing: 2rpx; }
 .page-title { margin-top: 12rpx; color: #175b43; font-size: 40rpx; font-weight: 600; line-height: 1.35; }
 .page-note { margin-top: 14rpx; color: #718578; font-size: 24rpx; line-height: 1.65; }
@@ -245,6 +588,23 @@ function expireChatAtMidnight() {
 }
 .assistant .message-bubble { color: #405247; background: #ffffff; box-shadow: 0 8rpx 24rpx rgba(38, 52, 45, .06); }
 .user .message-bubble { color: #ffffff; background: #175b43; }
+.assistant .error-bubble {
+  background: #fff8ed;
+  border: 1rpx solid #efdfc8;
+  color: #885727;
+  box-shadow: none;
+}
+.points-button {
+  display: inline-block;
+  margin: 16rpx 0 0;
+  padding: 0 24rpx;
+  border-radius: 12rpx;
+  background: #175b43;
+  color: #fff;
+  font-size: 24rpx;
+  line-height: 60rpx;
+}
+.points-button::after { border: 0; }
 
 .input-panel {
   position: fixed;

@@ -1,9 +1,11 @@
 <script setup>
-import { reactive, ref } from 'vue'
+import { onScopeDispose, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { login } from '@/api/admin-auth'
 import { useAdminStore } from '@/stores/admin'
+import { resolveAdminRedirect } from '@/router/admin-session-guard'
+import { isCanceledAdminRequest } from '@/utils/request'
 
 const router = useRouter()
 const route = useRoute()
@@ -22,23 +24,52 @@ const rules = {
   ],
 }
 
-async function submit() {
-  const valid = await formRef.value.validate().catch(() => false)
-  if (!valid) return
+let active = true
+onScopeDispose(() => { active = false })
 
+async function submit() {
+  if (loading.value || !formRef.value) return
   loading.value = true
+  let session
   try {
-    const result = await login({ username: form.username.trim(), password: form.password })
-    adminStore.setSession(result.token, result)
-    ElMessage.success('登录成功')
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
-    await router.replace(redirect.startsWith('/') ? redirect : '/dashboard')
+    session = await adminStore.captureSession()
+    if (!active || (adminStore.hasSession && !adminStore.isExpired)) return
+
+    const valid = await formRef.value.validate().catch(() => false)
+    if (!valid || !active) return
+    const result = await login({ username: form.username.trim(), password: form.password }, session)
+    if (!active || !await adminStore.setSession(result?.token, result, session)) return
   } catch (error) {
-    form.password = ''
-    ElMessage.error(error.message || '登录失败，请稍后重试')
+    if (!active || isCanceledAdminRequest(error)) return
+
+    // If storage failed, keep the password intact and let the user retry.
+    if (session) {
+      try {
+        if (!await adminStore.isCurrentSession(session)) return
+        form.password = ''
+      } catch {
+        ElMessage.error('暂时无法读取本地登录状态，请重试')
+        return
+      }
+    }
+
+    const code = Number(error.businessCode)
+    if (code === 42902 || error.response?.status === 429) {
+      ElMessage.warning(error.response?.data?.msg
+        || (code === 42902 ? error.message : '登录请求过于频繁，请稍后再试'))
+    } else {
+      ElMessage.error(code === 40103
+        ? '账号已停用，请联系管理员'
+        : error.message || '登录失败，请稍后重试')
+    }
+    return
   } finally {
     loading.value = false
   }
+
+  if (!active) return
+  ElMessage.success('登录成功')
+  await router.replace(resolveAdminRedirect(route.query.redirect))
 }
 </script>
 
@@ -48,9 +79,9 @@ async function submit() {
       <div class="identity"><span>茗</span><p>一盏茗 · 管理后台</p></div>
       <h1>管理员登录</h1>
       <p class="hint">用于管理用户、茶叶、茶食规则、店铺与推广数据。</p>
-      <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="submit">
+      <el-form ref="formRef" :model="form" :rules="rules" :disabled="loading" label-position="top" @submit.prevent="submit">
         <el-form-item label="管理员账号" prop="username"><el-input v-model="form.username" autocomplete="username" placeholder="请输入管理员账号" /></el-form-item>
-        <el-form-item label="密码" prop="password"><el-input v-model="form.password" type="password" show-password autocomplete="current-password" placeholder="请输入密码" @keyup.enter="submit" /></el-form-item>
+        <el-form-item label="密码" prop="password"><el-input v-model="form.password" type="password" show-password autocomplete="current-password" placeholder="请输入密码" /></el-form-item>
         <el-button type="primary" native-type="submit" class="login-button" :loading="loading">{{ loading ? '登录中…' : '登录' }}</el-button>
       </el-form>
     </section>

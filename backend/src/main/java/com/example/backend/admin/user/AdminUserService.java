@@ -1,6 +1,7 @@
 package com.example.backend.admin.user;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.backend.admin.operationlog.AdminOperationLogService;
 import com.example.backend.admin.user.vo.AdminPageVO;
@@ -78,28 +79,48 @@ public class AdminUserService {
                 user.getAvatar(), user.getCity(), user.getStatus(), user.getCreatedAt(), questionnaireCompleted, pointsBalance(id), records);
     }
 
-    /**
-     * 更新用户状态
-     * @param id
-     * @param status
-     * @return
-     */
+    /** 只更新状态，状态变更和管理员日志在同一事务内提交。 */
     @Transactional
     public AdminUserListItemVO updateStatus(Long id, Integer status) {
-        if (status == null || (status != 0 && status != 1)) throw new BizException(400, "用户状态只能是 0 或 1");
-        User user = requireUser(id);
-        if (!status.equals(user.getStatus())) {
-            Integer beforeStatus = user.getStatus();
-            user.setStatus(status);
-            userMapper.updateById(user);
+        if (status == null || (status != 0 && status != 1)) {
+            throw new BizException(400, "用户状态只能是 0 或 1");
+        }
+        Integer beforeStatus = requireUser(id).getStatus();
+        if (!Integer.valueOf(0).equals(beforeStatus) && !Integer.valueOf(1).equals(beforeStatus)) {
+            throw statusConflict();
+        }
+
+        int updated = 0;
+        if (!status.equals(beforeStatus)) {
+            updated = userMapper.update(null, new LambdaUpdateWrapper<User>()
+                    .eq(User::getId, id)
+                    .eq(User::getStatus, beforeStatus)
+                    .set(User::getStatus, status));
+            if (updated != 0 && updated != 1) {
+                throw new BizException(500, "更新用户状态的行数异常");
+            }
+        }
+
+        // 当前读绕开可重复读事务的旧快照。未更新时也要区分已达目标、用户被删和冲突。
+        User latest = userMapper.selectOne(new LambdaQueryWrapper<User>()
+                .select(User::getId, User::getUsername, User::getPhone, User::getEmail,
+                        User::getCity, User::getStatus, User::getCreatedAt)
+                .eq(User::getId, id)
+                .last("FOR UPDATE"));
+        if (latest == null) throw new BizException(404, "用户不存在");
+        if (!status.equals(latest.getStatus())) throw statusConflict();
+
+        if (updated == 1) {
             operationLogService.recordCurrentAdmin(
-                    "user",
-                    status == 1 ? "enable" : "disable",
-                    id,
+                    "user", status == 1 ? "enable" : "disable", id,
                     Map.of("beforeStatus", beforeStatus, "afterStatus", status)
             );
         }
-        return toListItem(user);
+        return toListItem(latest);
+    }
+
+    private BizException statusConflict() {
+        return new BizException(409, "用户状态已变化，请刷新列表后重新操作");
     }
 
     @Transactional

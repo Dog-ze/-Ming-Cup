@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Locale;
 
 @Service
 @AllArgsConstructor
@@ -24,13 +25,14 @@ public class AuthService {
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final LoginRateLimiter loginRateLimiter;
 
 
     @Transactional
     public AuthResponse register(RegisterRequest request) {
         String username = request.username().trim();
         String phone = request.phone().trim();
-        String email = request.email().trim().toLowerCase();
+        String email = normalizeEmail(request.email());
 
         ensureUnique(User::getPhone, phone, "手机号已被使用");
         ensureUnique(User::getEmail, email, "邮箱已被使用");
@@ -56,20 +58,27 @@ public class AuthService {
         return buildAuthResponse(user);
     }
 
-    public AuthResponse login(LoginRequest request) {
+    public AuthResponse login(LoginRequest request, String remoteAddress) {
         String loginType = request.loginType().trim();
-        String account = request.account().trim();
-        User user = switch (loginType) {
-            case "phone" -> userMapper.selectOne(
-                    new LambdaQueryWrapper<User>().eq(User::getPhone, account)
-            );
-            case "email" -> userMapper.selectOne(
-                    new LambdaQueryWrapper<User>().eq(User::getEmail, account.toLowerCase())
-            );
-            default -> throw new BizException(400, "登录方式只能是 phone 或 email");
-        };
+        try (LoginRateLimiter.Attempt attempt = loginRateLimiter.acquire(LoginRateLimiter.Realm.USER, remoteAddress)) {
+            String account = "email".equals(loginType) ? normalizeEmail(request.account()) : request.account().trim();
+            User user = switch (loginType) {
+                case "phone" -> userMapper.selectOne(
+                        new LambdaQueryWrapper<User>().eq(User::getPhone, account)
+                );
+                case "email" -> userMapper.selectOne(
+                        new LambdaQueryWrapper<User>().eq(User::getEmail, account)
+                );
+                default -> throw new BizException(400, "登录方式只能是 phone 或 email");
+            };
 
-        if (user == null || !passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+            String key = LoginRateLimiter.accountKey(user == null ? null : user.getId(), loginType, account);
+            return attempt.authenticate(key, () -> authenticate(user, request.password()));
+        }
+    }
+
+    private AuthResponse authenticate(User user, String password) {
+        if (user == null || !passwordEncoder.matches(password, user.getPasswordHash())) {
             throw new BizException(40102, "账号或密码错误");
         }
         if (!Integer.valueOf(1).equals(user.getStatus())) {
@@ -77,6 +86,10 @@ public class AuthService {
         }
 
         return buildAuthResponse(user);
+    }
+
+    private static String normalizeEmail(String email) {
+        return email.trim().toLowerCase(Locale.ROOT);
     }
 
     /**

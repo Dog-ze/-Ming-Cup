@@ -1,7 +1,11 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { isCanceledAdminRequest } from '@/utils/request'
+import { adminViewSessionKey } from '@/stores/admin'
+import { inject, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getUserDetail, getUserPointConsumptions, getUsers, grantUserPoints, updateUserStatus } from '@/api/admin-users'
+
+const viewSession = inject(adminViewSessionKey, null)
 
 const filters = reactive({ keyword: '', status: undefined })
 const table = ref([])
@@ -19,7 +23,12 @@ const consumptionPage = ref(1)
 const consumptionPageSize = ref(10)
 const consumptionLoading = ref(false)
 
+const pendingStatus = reactive(new Set())
+let listRequest = 0
+let consumptionRequest = 0
+
 async function loadUsers(resetPage = false) {
+  const requestId = ++listRequest
   if (resetPage) page.value = 1
   loading.value = true
   try {
@@ -29,70 +38,113 @@ async function loadUsers(resetPage = false) {
       keyword: filters.keyword.trim() || undefined,
       status: filters.status,
     })
+    if (requestId !== listRequest) return
+    const lastPage = Math.max(1, Math.ceil(data.total / pageSize.value))
+    if (page.value > lastPage) {
+      page.value = lastPage
+      return loadUsers()
+    }
     table.value = data.list
     total.value = data.total
   } catch (error) {
-    ElMessage.error(error.message || '用户列表加载失败')
+    if (isCanceledAdminRequest(error)) return
+    if (requestId === listRequest) ElMessage.error(error?.message || '用户列表加载失败')
   } finally {
-    loading.value = false
+    if (requestId === listRequest) loading.value = false
   }
 }
 
+let pendingDetail = null
+
 async function showDetail(id) {
+  const request = { id, updated: null }
+  pendingDetail = request
   try {
-    detail.value = await getUserDetail(id)
+    const data = await getUserDetail(id)
+    if (request !== pendingDetail) return
+    detail.value = { ...data, ...request.updated }
     detailVisible.value = true
   } catch (error) {
-    ElMessage.error(error.message || '用户详情加载失败')
+    if (isCanceledAdminRequest(error)) return
+    if (request === pendingDetail) ElMessage.error(error.message || '用户详情加载失败')
+  } finally {
+    if (request === pendingDetail) pendingDetail = null
   }
 }
 
 async function changeStatus(row) {
+  const id = row.id
+  if (pendingStatus.has(id)) return
   const targetStatus = row.status === 1 ? 0 : 1
   const action = targetStatus === 1 ? '启用' : '停用'
+  pendingStatus.add(id)
   try {
     await ElMessageBox.confirm(`确认${action}用户“${row.username}”吗？`, `${action}用户`, { type: 'warning' })
-    const updated = await updateUserStatus(row.id, targetStatus)
-    Object.assign(row, updated)
-    ElMessage.success(`${action}成功`)
-  } catch (error) {
-    if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error(error.message || `${action}失败`)
+    const updated = await updateUserStatus(id, targetStatus, viewSession)
+    if (updated?.id !== id || updated.status !== targetStatus) {
+      ElMessage.warning('未能确认用户状态，请刷新列表后核对')
+      await loadUsers()
+      return
     }
+    const current = table.value.find(item => item.id === id)
+    if (current) Object.assign(current, updated)
+    if (detail.value?.id === id) Object.assign(detail.value, updated)
+    if (pendingDetail?.id === id) pendingDetail.updated = updated
+    // 重复请求也可能返回相同状态，只陈述最终结果。
+    ElMessage.success(`用户已${action}`)
+    await loadUsers()
+  } catch (error) {
+    if (isCanceledAdminRequest(error)) return
+    if (error === 'cancel' || error === 'close') return
+    if (error?.businessCode === 409 || error?.response?.status === 409) {
+      ElMessage.warning('用户状态已变化，请刷新列表后重新操作')
+    } else {
+      ElMessage.error(error?.message || `${action}失败`)
+    }
+  } finally {
+    pendingStatus.delete(id)
   }
 }
 
 async function grantPoints(row) {
   try {
-    const { value } = await ElMessageBox.prompt('请输入 1 到 10000 的积分。', `给“${row.username}”发放积分`, { inputPattern: /^[1-9]\d{0,3}$/, inputErrorMessage: '请输入 1 到 10000 的整数' })
+    const { value } = await ElMessageBox.prompt('请输入 1 到 10000 的积分。', `给“${row.username}”发放积分`, { inputPattern: /^(?:[1-9]\d{0,3}|10000)$/, inputErrorMessage: '请输入 1 到 10000 的整数' })
     const { value: reason } = await ElMessageBox.prompt('请填写本次发放原因。', '发放原因', { inputPattern: /\S+/, inputErrorMessage: '发放原因不能为空' })
-    row.pointsBalance = await grantUserPoints(row.id, { amount: Number(value), reason })
+    row.pointsBalance = await grantUserPoints(row.id, { amount: Number(value), reason }, viewSession)
     ElMessage.success('积分已发放')
-  } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || '积分发放失败') }
+  } catch (error) {
+    if (isCanceledAdminRequest(error)) return
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || '积分发放失败')
+  }
 }
 
 async function loadConsumptions() {
   if (!consumptionUser.value) return
+  const requestId = ++consumptionRequest
   consumptionLoading.value = true
   try {
     const data = await getUserPointConsumptions(consumptionUser.value.id, {
       page: consumptionPage.value,
       pageSize: consumptionPageSize.value,
     })
+    if (requestId !== consumptionRequest) return
     consumptionRecords.value = data.records
     consumptionTotal.value = data.total
   } catch (error) {
-    ElMessage.error(error.message || '积分消费明细加载失败')
+    if (isCanceledAdminRequest(error)) return
+    if (requestId === consumptionRequest) ElMessage.error(error?.message || '积分消费明细加载失败')
   } finally {
-    consumptionLoading.value = false
+    if (requestId === consumptionRequest) consumptionLoading.value = false
   }
 }
 
 function showConsumptions(row) {
   consumptionUser.value = row
   consumptionPage.value = 1
+  consumptionRecords.value = []
+  consumptionTotal.value = 0
   consumptionVisible.value = true
-  loadConsumptions()
+  return loadConsumptions()
 }
 
 onMounted(loadUsers)
@@ -128,7 +180,7 @@ onMounted(loadUsers)
           <el-button link type="primary" @click="showDetail(row.id)">详情</el-button>
           <el-button link type="primary" @click="showConsumptions(row)">消费明细</el-button>
           <el-button link type="warning" @click="grantPoints(row)">发放积分</el-button>
-          <el-button link :type="row.status === 1 ? 'danger' : 'success'" @click="changeStatus(row)">{{ row.status === 1 ? '停用' : '启用' }}</el-button>
+          <el-button link :type="row.status === 1 ? 'danger' : 'success'" :loading="pendingStatus.has(row.id)" :disabled="pendingStatus.has(row.id)" @click="changeStatus(row)">{{ row.status === 1 ? '停用' : '启用' }}</el-button>
         </template>
       </el-table-column>
     </el-table>

@@ -81,7 +81,7 @@ test('authToken 初始值来自本地存储，保证冷启动就是已登录', a
 test('user store 的 isLoggedIn 不再直接读 storage，而是走响应式 auth-session', async () => {
   const store = await read('src/store/user.js')
 
-  assert.match(store, /import \{ clearAuthToken, hasAuthToken \} from '@\/utils\/auth-session\.js'/)
+  assert.match(store, /import \{ authSessionVersion, clearAuthToken, hasAuthToken \} from '@\/utils\/auth-session\.js'/)
   assert.match(store, /isLoggedIn: \(\) => hasAuthToken\(\)/)
   // 绝不能再出现直接读 storage 当登录判断的写法
   assert.doesNotMatch(store, /isLoggedIn:\s*\(\)\s*=>\s*Boolean\(uni\.getStorageSync/)

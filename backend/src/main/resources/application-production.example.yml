@@ -9,11 +9,16 @@ spring:
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
   flyway:
-    enabled: true
+    enabled: ${FLYWAY_ENABLED:false}
     locations: classpath:db/migration
+    baseline-on-migrate: ${FLYWAY_BASELINE_ON_MIGRATE:false}
+    baseline-version: ${FLYWAY_BASELINE_VERSION:1}
     validate-on-migrate: true
+    clean-disabled: true
 
 app:
+  database-schema-check:
+    enabled: true
   jwt:
     secret: ${JWT_SECRET}
   admin-jwt:
@@ -27,6 +32,16 @@ app:
       model: ${DEEPSEEK_CHAT_MODEL:deepseek-chat}
   record-image:
     record-directory: ${APP_RECORD_IMAGE_RECORD_DIRECTORY:/data/yizhanming/uploads/records}
+    staging-directory: ${APP_RECORD_IMAGE_STAGING_DIRECTORY:/data/yizhanming/uploads/record-staging}
+    max-quota-bytes: ${APP_RECORD_IMAGE_MAX_QUOTA_BYTES:104857600}
+    orphan-retention: ${APP_RECORD_IMAGE_ORPHAN_RETENTION:24h}
+    reservation-timeout: ${APP_RECORD_IMAGE_RESERVATION_TIMEOUT:10m}
+    cleanup-retry-delay: ${APP_RECORD_IMAGE_CLEANUP_RETRY_DELAY:1h}
+    cleanup-batch-size: ${APP_RECORD_IMAGE_CLEANUP_BATCH_SIZE:100}
+    # 先只开启预演；确认历史归属、保留期和配额后再单独关闭 dry-run。
+    cleanup-enabled: ${RECORD_IMAGE_CLEANUP_ENABLED:false}
+    cleanup-dry-run: ${RECORD_IMAGE_CLEANUP_DRY_RUN:true}
+    private-access: ${RECORD_IMAGE_PRIVATE_ACCESS:false}
   avatar:
     directory: ${APP_AVATAR_DIRECTORY:/data/yizhanming/uploads/avatars}
   store-image:

@@ -31,10 +31,10 @@ class FlywayBaselineMigrationTest {
                 "flyway:",
                 "enabled: ${FLYWAY_ENABLED:false}",
                 "locations: classpath:db/migration",
-                "baseline-on-migrate: true",
-                "baseline-version: 1",
+                "baseline-on-migrate: ${FLYWAY_BASELINE_ON_MIGRATE:false}",
+                "baseline-version: ${FLYWAY_BASELINE_VERSION:1}",
                 "validate-on-migrate: true",
-                "clean-disabled: true"
+                "clean-disabled: true", "enabled: ${DB_SCHEMA_CHECK_ENABLED:false}"
         );
     }
 
@@ -58,6 +58,18 @@ class FlywayBaselineMigrationTest {
     void springBootFlywayAutoConfigurationIsAvailable() throws ClassNotFoundException {
         assertThat(Class.forName("org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration"))
                 .isNotNull();
+    }
+
+    @Test
+    void productionTemplateEnablesSchemaCheckIndependentlyOfMigrations() throws IOException {
+        assertThat(readResource("application-production.example.yml")).contains(
+                "on-profile: production",
+                "enabled: ${FLYWAY_ENABLED:false}",
+                "baseline-on-migrate: ${FLYWAY_BASELINE_ON_MIGRATE:false}",
+                "clean-disabled: true",
+                "database-schema-check:",
+                "enabled: true"
+        );
     }
 
     private String readResource(String path) throws IOException {

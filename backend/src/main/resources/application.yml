@@ -1,5 +1,7 @@
 server:
   port: 8080
+  # 直连部署使用连接对端地址。Nginx 同机部署启用 nginx profile。
+  forward-headers-strategy: none
 
 spring:
   servlet:
@@ -16,9 +18,9 @@ spring:
     # 迁移先在测试库开启；生产发布前通过环境变量显式启用。
     enabled: ${FLYWAY_ENABLED:false}
     locations: classpath:db/migration
-    # 已存在的数据库首次接入时仅登记为 V1，不重复执行当前基线脚本。
-    baseline-on-migrate: true
-    baseline-version: 1
+    # 仅在人工核对旧库结构后，为单次迁移明确开启基线登记。
+    baseline-on-migrate: ${FLYWAY_BASELINE_ON_MIGRATE:false}
+    baseline-version: ${FLYWAY_BASELINE_VERSION:1}
     validate-on-migrate: true
     clean-disabled: true
 
@@ -27,6 +29,25 @@ mybatis-plus:
     map-underscore-to-camel-case: true
 
 app:
+  database-schema-check:
+    enabled: ${DB_SCHEMA_CHECK_ENABLED:false}
+
+  login-rate-limit:
+    enabled: true
+    user:
+      max-failures: 5
+      window: 10m
+      cooldown: 10m
+      max-source-failures: 30
+      max-concurrent: 2
+    admin:
+      max-failures: 5
+      window: 15m
+      cooldown: 15m
+      max-source-failures: 15
+      max-concurrent: 1
+  analytics:
+    min-sample-users: ${ANALYTICS_MIN_SAMPLE_USERS:1}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}
   jwt:
@@ -42,7 +63,21 @@ app:
     default-latitude: 39.9042
   record-image:
     record-directory: uploads/records
+    # 必须与 records 同文件系统，发布用原子重命名。
+    staging-directory: uploads/record-staging
     max-file-size-bytes: 5242880
+    max-quota-bytes: 104857600
+    orphan-retention: 24h
+    reservation-timeout: 10m
+    cleanup-retry-delay: 1h
+    cleanup-batch-size: 100
+    # 默认关闭自动清理；开启后仍先预演，只输出候选不删除。
+    cleanup-enabled: ${RECORD_IMAGE_CLEANUP_ENABLED:false}
+    cleanup-dry-run: ${RECORD_IMAGE_CLEANUP_DRY_RUN:true}
+    cleanup-interval-ms: 300000
+    cleanup-initial-delay-ms: 60000
+    # 默认保持现有公开静态访问；确认隐私规则前不得改成 true。
+    private-access: ${RECORD_IMAGE_PRIVATE_ACCESS:false}
   avatar:
     directory: uploads/avatars
     max-file-size-bytes: 5242880
@@ -78,8 +113,13 @@ app:
       chat-requests-per-minute: 5
       brew-guide-max-tokens: 500
       chat-max-tokens: 800
+      recommendation-max-tokens: 2000
       connect-timeout-seconds: 5
       read-timeout-seconds: 30
+      # 问茶的分类和回答共享重试次数与时限（含排队），不影响独立的泡茶建议接口。
+      chat-max-retries: 1
+      chat-retry-delay-millis: 500
+      chat-total-timeout-seconds: 50
   points:
     timezone: Asia/Shanghai
     daily-claim: 20
@@ -87,4 +127,23 @@ app:
     tea-record-daily: 10
     brew-guide-cost: 5
     chat-cost: 10
+  ai-settlement:
+    # 超时只转人工核对；明确失败且零输出才进入自动退款。
+    stale-processing-seconds: 120
+    batch-size: 50
+    max-refund-retries: 5
+    refund-retry-base-seconds: 30
+    refund-retry-max-seconds: 300
+    refund-lease-seconds: 120
+    job-interval-ms: 30000
+    job-initial-delay-ms: 30000
 
+---
+spring:
+  config:
+    activate:
+      on-profile: production
+
+app:
+  database-schema-check:
+    enabled: true

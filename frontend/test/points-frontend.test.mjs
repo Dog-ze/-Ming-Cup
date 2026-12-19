@@ -22,13 +22,13 @@ test('个人页和 AI 页面展示积分入口与扣费规则', async () => {
     read('src/pages/profile/profile.vue'), read('src/pages/home/home.vue'), read('src/pages/ai-chat/chat.vue')
   ])
   assert.match(profile, /积分中心/)
-  assert.match(home, /今日首次免费|5 积分/)
+  assert.doesNotMatch(home, /今日首次免费|5 积分|brewGuide|getPointAccount/i)
+  assert.match(home, /goAiChat/)
   assert.match(chat, /每次问茶消耗 10 积分/)
 })
 
-test('首页根据后端免费资格切换 AI 泡法价格文字', async () => {
-  const source = await read('src/pages/home/home.vue')
-  assert.match(source, /brewGuideFreeAvailable/)
-  assert.match(source, /今日首次免费.*5 积分/)
-  assert.match(source, /getPointAccount/)
+test('积分中心不再展示已下线的独立泡法收费规则', async () => {
+  const points = await read('src/pages/points/points.vue')
+  assert.doesNotMatch(points, /AI 泡法每日首次免费/)
+  assert.match(points, /AI 问茶每次 10 积分/)
 })

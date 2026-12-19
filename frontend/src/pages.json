@@ -59,6 +59,10 @@
     {
       "path": "pages/points/points",
       "style": { "navigationBarTitleText": "积分中心" }
+    },
+    {
+      "path": "pages/favorites/favorites",
+      "style": { "navigationBarTitleText": "我的收藏", "enablePullDownRefresh": true, "onReachBottomDistance": 100 }
     }
   ],
   "tabBar": {

@@ -23,6 +23,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AuthServiceTest {
+    private final LoginRateLimiter limiter = new LoginRateLimiter(new LoginRateLimitProperties(true, null, null));
 
     @Test
     void allowsSameUsernameWhenPhoneAndEmailAreDifferent() {
@@ -37,7 +38,7 @@ class AuthServiceTest {
             user.setId(user.getPhone().equals("13800138000") ? 1L : 2L);
             return 1;
         }).when(userMapper).insert(any(User.class));
-        AuthService authService = new AuthService(userMapper, passwordEncoder, jwtService);
+        AuthService authService = new AuthService(userMapper, passwordEncoder, jwtService, limiter);
 
         AuthResponse first = authService.register(
                 new RegisterRequest("tea_user", "13800138000", "first@example.com", "123456")
@@ -62,9 +63,9 @@ class AuthServiceTest {
         disabledUser.setStatus(0);
         when(userMapper.selectOne(any())).thenReturn(disabledUser);
         when(passwordEncoder.matches("123456", "encoded-password")).thenReturn(true);
-        AuthService authService = new AuthService(userMapper, passwordEncoder, jwtService);
+        AuthService authService = new AuthService(userMapper, passwordEncoder, jwtService, limiter);
 
-        assertThatThrownBy(() -> authService.login(new LoginRequest("phone", "13800138000", "123456")))
+        assertThatThrownBy(() -> authService.login(new LoginRequest("phone", "13800138000", "123456"), "127.0.0.1"))
                 .isInstanceOf(BizException.class)
                 .hasMessage("账号已停用");
 

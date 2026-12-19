@@ -1,39 +1,87 @@
 /**
- * 将网络分段中的 SSE 文本还原为事件。
- * 一次网络回调不一定刚好包含一个完整事件，因此保留未完成部分等待下一段数据。
+ * 解析 SSE 文本流。UTF-8 字节由调用方使用流式 TextDecoder 解码。
+ * CR、LF、CRLF 都是换行符；CRLF 即使横跨两个数据块也只算一次。
+ * onEvent 可返回 false，通知解析器在终止事件处停止。
  */
 export function createSseParser(onEvent) {
-  let buffer = ''
+  let line = ''
+  let eventName = ''
+  let dataLines = []
+  let skipLF = false
+  let atStart = true
+  let closed = false
 
-  function consumeBlock(block) {
-    const lines = block.split('\n')
-    const event = lines.find((line) => line.startsWith('event:'))?.slice(6).trim() || 'message'
-    const dataText = lines
-      .filter((line) => line.startsWith('data:'))
-      .map((line) => line.slice(5).trim())
-      .join('\n')
+  function dispatch() {
+    const event = eventName || 'message'
+    const dataText = dataLines.join('\n')
+    const hasData = dataLines.length > 0
+    eventName = ''
+    dataLines = []
+    if (!hasData) return
 
-    if (!dataText) return
+    let data
     try {
-      onEvent({ event, data: JSON.parse(dataText) })
+      data = JSON.parse(dataText)
     } catch {
-      // 格式异常的单条事件直接忽略，保留后续正常事件继续显示。
+      closed = true
+      throw new SyntaxError('Invalid SSE JSON')
     }
+
+    // 回调异常向上传递，由请求层区分业务回调错误与 JSON 错误。
+    try {
+      if (onEvent({ event, data }) === false) closed = true
+    } catch (error) {
+      closed = true
+      throw error
+    }
+  }
+
+  function endLine() {
+    const value = line
+    line = ''
+    if (value === '') {
+      dispatch()
+      return
+    }
+    if (value.startsWith(':')) return // SSE 心跳注释
+    const colon = value.indexOf(':')
+    const field = colon < 0 ? value : value.slice(0, colon)
+    let content = colon < 0 ? '' : value.slice(colon + 1)
+    if (content.startsWith(' ')) content = content.slice(1)
+    if (field === 'event') eventName = content
+    if (field === 'data') dataLines.push(content)
   }
 
   return {
     push(chunk) {
-      buffer += String(chunk || '').replace(/\r\n/g, '\n')
-      let boundary = buffer.indexOf('\n\n')
-      while (boundary >= 0) {
-        consumeBlock(buffer.slice(0, boundary))
-        buffer = buffer.slice(boundary + 2)
-        boundary = buffer.indexOf('\n\n')
+      if (closed || chunk == null) return
+      for (const char of String(chunk)) {
+        if (closed) return
+        if (atStart) {
+          atStart = false
+          if (char === '\uFEFF') continue
+        }
+        if (skipLF) {
+          skipLF = false
+          if (char === '\n') continue
+        }
+        if (char === '\r') {
+          skipLF = true
+          endLine()
+        } else if (char === '\n') {
+          endLine()
+        } else {
+          line += char
+        }
       }
     },
+
     finish() {
-      if (buffer.trim()) consumeBlock(buffer)
-      buffer = ''
+      if (closed) return
+      // 兼容连接正常结束时缺少最后空行的事件。
+      if (line !== '') endLine()
+      if (!closed) dispatch()
+      closed = true
     }
   }
 }

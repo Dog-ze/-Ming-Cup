@@ -1,8 +1,12 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { isCanceledAdminRequest } from '@/utils/request'
+import { adminViewSessionKey } from '@/stores/admin'
+import { inject, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { deleteTea, getTeaCategories, getTeaDetail, getTeaPage, updateTeaStatus } from '@/api/admin-teas'
 import TeaEditor from './TeaEditor.vue'
+
+const viewSession = inject(adminViewSessionKey, null)
 
 const filters = reactive({ keyword: '', category: '', status: undefined })
 const table = ref([])
@@ -30,6 +34,7 @@ async function loadTeas(resetPage = false) {
     table.value = data.list
     total.value = data.total
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '茶叶列表加载失败')
   } finally {
     loading.value = false
@@ -40,6 +45,7 @@ async function loadCategories() {
   try {
     categories.value = await getTeaCategories()
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '茶叶分类加载失败')
   }
 }
@@ -54,6 +60,7 @@ async function showDetail(id) {
     detail.value = await getTeaDetail(id)
     detailVisible.value = true
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '茶叶详情加载失败')
   }
 }
@@ -73,10 +80,11 @@ async function changeStatus(row) {
   const action = nextStatus === 1 ? '启用' : '停用'
   try {
     await ElMessageBox.confirm(`确认${action}茶叶“${row.name}”吗？`, `${action}茶叶`, { type: 'warning' })
-    await updateTeaStatus(row.id, nextStatus)
+    await updateTeaStatus(row.id, nextStatus, viewSession)
     row.enabled = nextStatus
     ElMessage.success(`${action}成功`)
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || `${action}失败`)
   }
 }
@@ -88,11 +96,12 @@ async function removeTea(row) {
       '删除茶叶',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     )
-    await deleteTea(row.id)
+    await deleteTea(row.id, viewSession)
     if (table.value.length === 1 && page.value > 1) page.value -= 1
-    await Promise.all([loadTeas(), loadCategories()])
     ElMessage.success('茶叶已删除')
+    await Promise.all([loadTeas(), loadCategories()])
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     if (error !== 'cancel' && error !== 'close') ElMessage.error(error.message || '删除茶叶失败')
   }
 }

@@ -19,7 +19,7 @@
     <view class="weather-card">
       <view class="weather-main">
         <view>
-          <text class="weather-label">此刻天气</text>
+          <text class="weather-label">{{ weatherTitle }}</text>
           <text class="temperature">
             {{ weather ? `${weather.temperature}°C` : '--' }}
           </text>
@@ -54,8 +54,8 @@
           </text>
         </view>
 
-        <view class="weather-detail">
-          <text class="detail-label">更新</text>
+        <view v-if="updateText" class="weather-detail">
+          <text class="detail-label">数据时间</text>
           <text class="detail-value">
             {{ updateText }}
           </text>
@@ -63,7 +63,7 @@
       </view>
 
       <view v-if="weather?.source === 'stale_cache'" class="fallback-tip">
-        <text>天气服务暂不可用，当前展示稍早获取的天气信息。</text>
+        <text>暂无新的天气数据，当前展示上一次可用的天气。</text>
       </view>
       <view v-else-if="weather?.source === 'fallback'" class="fallback-tip">
         <text>天气服务暂不可用，当前为默认天气信息。</text>
@@ -76,14 +76,23 @@
         <text class="ask-tea-button" @tap="goAiChat">问茶</text>
       </view>
       <text class="section-description">
-        {{ recommendData?.personalized ? '已结合你的饮茶偏好，为你挑选今日茶。' : '根据当地天气挑选今日适饮茶。' }}
+        {{ recommendDescription }}
       </text>
+
+      <view v-if="isLoggedIn" class="analytics-setting">
+        <view class="analytics-setting-info">
+          <text class="analytics-setting-title">参与推荐效果统计</text>
+          <text class="analytics-setting-description">开启后记录推荐、收藏及取消收藏时的地区和茶叶，用于推荐效果统计，可随时关闭，不影响正常使用。</text>
+        </view>
+        <switch :checked="analyticsEnabled" :disabled="!analyticsReady || analyticsLoading"
+          color="#175b43" @change="handleAnalyticsChange" />
+      </view>
 
       <view v-if="recommendLoading" class="tea-card">
         <view class="tea-icon">茶</view>
         <view class="tea-info">
           <text class="tea-name">正在准备今日茶建议</text>
-          <text class="tea-reason">正在结合天气与饮茶偏好。</text>
+          <text class="tea-reason">正在为你准备今日茶建议。</text>
         </view>
       </view>
       <view v-for="recommendation in recommendData?.recommendations || []" :key="recommendation.teaId" class="tea-card">
@@ -99,27 +108,17 @@
           <text class="tea-reason">{{ recommendation.reason }}</text>
         </view>
         <button
-          class="ai-brew-button"
-          :loading="brewGuideLoadingTeaId === recommendation.teaId"
-          :disabled="brewGuideLoadingTeaId !== null"
-          @tap="generateBrewGuide(recommendation)"
+          class="favorite-button"
+          :class="{ 'favorite-active': isFavorite(recommendation.teaId) }"
+          :disabled="recommendLoading || statusLoading || pendingId !== null"
+          @tap.stop="handleFavorite(recommendation.teaId)"
         >
-          {{ brewGuideLoadingTeaId === recommendation.teaId ? '生成中' : `AI 泡法（${brewGuideFreeAvailable ? '今日首次免费' : '5 积分'}）` }}
+          {{ pendingId === recommendation.teaId ? '保存中' : isLoggedIn && !statusReady ? (statusLoading ? '加载中' : '重试') : isFavorite(recommendation.teaId) ? '★ 已收藏' : '☆ 收藏' }}
         </button>
       </view>
       <text v-if="!recommendLoading && recommendData && !recommendData.recommendations?.length" class="empty-tip">暂未找到合适茶叶。</text>
-    </view>
-
-    <view v-if="brewGuideVisible" class="brew-guide-mask" @tap="closeBrewGuide">
-      <view class="brew-guide-dialog" @tap.stop>
-        <view class="brew-guide-header">
-          <text class="brew-guide-title">{{ brewGuide.teaName }} · AI 泡法</text>
-          <text class="brew-guide-close" @tap="closeBrewGuide">×</text>
-        </view>
-        <scroll-view scroll-y class="brew-guide-content">
-          <text>{{ formatBrewGuideText(brewGuide.content) }}</text>
-        </scroll-view>
-        <button class="brew-guide-confirm" @tap="closeBrewGuide">知道了</button>
+      <view v-if="recommendError && !recommendLoading" class="empty-tip">
+        当前地区推荐加载失败，<text @tap="loadRecommend">点击重试</text>
       </view>
     </view>
 
@@ -138,6 +137,7 @@
     <CityPicker
       v-model:visible="cityPickerVisible"
       :current-city="locationStore.city"
+      @confirm="selectCity"
     />
     <TeaTabBar />
   </view>
@@ -148,10 +148,9 @@ import { computed, ref, watch } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { getWeather } from '@/api/weather.js'
 import { getRecommend } from '@/api/recommend.js'
-import { getBrewGuide } from '@/api/ai.js'
-import { getPointAccount } from '@/api/points.js'
-import { createOperationId } from '@/utils/operation-id.mjs'
-import { formatBrewGuideText } from '@/utils/ai-text.mjs'
+import { getAnalyticsPreference, updateAnalyticsPreference } from '@/api/analytics.js'
+import { useTeaFavorite } from '@/composables/useTeaFavorite.js'
+import { authSessionVersion } from '@/utils/auth-session.js'
 import { updateProfile } from '@/api/auth.js'
 import { reverseGeocode } from '@/api/location.js'
 import { getCurrentLocation, getLocationErrorMessage } from '@/utils/location.js'
@@ -172,13 +171,16 @@ const weatherLoading = ref(false)
 const weatherRequestVersion = ref(0)
 const recommendData = ref(null)
 const recommendLoading = ref(false)
+const recommendError = ref(false)
+const analyticsEnabled = ref(false)
+const analyticsReady = ref(false)
+const analyticsLoading = ref(false)
+let analyticsRequestVersion = 0
+let profileLocationSyncCount = 0
 // 每次切换城市都会增加编号，只有最新城市的推荐结果可以写入页面。
 const recommendRequestVersion = ref(0)
-// 正在生成泡法的茶叶编号；非空时禁用所有 AI 泡法按钮，避免重复请求。
-const brewGuideLoadingTeaId = ref(null)
-const brewGuide = ref(null)
-const brewGuideVisible = ref(false)
-const brewGuideFreeAvailable = ref(true)
+const { isFavorite, statusReady, statusLoading, pendingId, loadFavoriteStatus, toggleFavorite } =
+  useTeaFavorite(() => recommendData.value?.recommendations || [])
 
 // 首次资料与天气加载完成后，才允许 onShow 再次刷新天气。
 const initialized = ref(false)
@@ -196,9 +198,12 @@ const isLoggedIn = computed(() => userStore.isLoggedIn)
 
 // 城市弹窗确认后会直接更新位置仓库；首页据此重新加载天气。
 watch(
-  () => [locationStore.city, locationStore.longitude, locationStore.latitude],
+  () => [locationStore.city, locationStore.province, locationStore.longitude,
+    locationStore.latitude, locationStore.locationSource, locationStore.coordinateSystem],
   () => {
     if (initialized.value) {
+      weather.value = null
+      recommendData.value = null
       loadWeather()
       loadRecommend()
     }
@@ -219,9 +224,23 @@ const climateText = computed(() => {
   return climateMap[climateTag] || '--'
 })
 
-// 只显示“刚刚更新”；后续如果需要可改成具体时间。
+const recommendDescription = computed(() => {
+  if (recommendData.value?.personalized) return '已结合你的饮茶偏好，为你挑选今日茶。'
+  return recommendData.value?.weatherReliable === true ? '根据当地天气挑选今日适饮茶。' : '为你挑选今日适饮茶。'
+})
+
+const weatherTitle = computed(() => {
+  if (weather.value?.source === 'fallback') return '默认天气'
+  if (weather.value?.source === 'stale_cache') return '历史天气'
+  return weather.value ? '此刻天气' : '天气'
+})
+
 const updateText = computed(() => {
-  return weather.value?.updatedAt ? '刚刚' : '--'
+  if (weather.value?.source === 'fallback' || !weather.value?.updatedAt) return ''
+  const timestamp = Date.parse(weather.value.updatedAt)
+  if (!Number.isFinite(timestamp)) return ''
+  const beijingTime = new Date(timestamp + 8 * 60 * 60 * 1000)
+  return beijingTime.toISOString().slice(5, 16).replace('T', ' ')
 })
 
 /*
@@ -232,9 +251,9 @@ const updateText = computed(() => {
 onLoad(async () => {
   locationStore.restore()
   await syncProfileLocation()
+  await loadAnalyticsPreference()
   await loadWeather()
   await loadRecommend()
-  await loadPointAccount()
   initialized.value = true
 })
 
@@ -242,13 +261,24 @@ onLoad(async () => {
  * 每次回到“今日一品”页面时刷新天气。
  * 例如用户在个人页修改城市，回来后天气会重新加载。
  */
-onShow(() => {
+onShow(async () => {
   setActiveTabPath('/pages/home/home')
 
   if (initialized.value) {
+    if (!analyticsLoading.value) loadAnalyticsPreference()
+    if (isLoggedIn.value && locationStore.locationSource === 'UNKNOWN'
+        && profileLocationSyncCount === 0) {
+      const session = authSessionVersion.value
+      profileLocationSyncCount++
+      try {
+        await syncProfileLocation()
+      } finally {
+        if (session === authSessionVersion.value) profileLocationSyncCount = 0
+      }
+      if (session !== authSessionVersion.value) return
+    }
     loadWeather()
     loadRecommend()
-    loadPointAccount()
   }
 })
 
@@ -269,16 +299,20 @@ onPullDownRefresh(async () => {
  */
 async function syncProfileLocation() {
   if (!userStore.isLoggedIn) return
+  const session = authSessionVersion.value
 
   try {
     const profile = await userStore.refreshProfile()
 
-    if (profile?.city) {
+    if (session !== authSessionVersion.value) return
+    if (profile?.city && locationStore.locationSource === 'UNKNOWN') {
       locationStore.setLocation({
         city: profile.city,
         displayLabel: profile.city,
         longitude: profile.longitude,
-        latitude: profile.latitude
+        latitude: profile.latitude,
+        locationSource: 'CONFIRMED_PROFILE',
+        locationConfirmed: Boolean(profile.confirmedProvinceCode && profile.confirmedCityCode)
       })
     }
   } catch {
@@ -292,6 +326,7 @@ async function syncProfileLocation() {
  * 根据当前城市或坐标请求天气。
  */
 async function loadWeather() {
+  if (profileLocationSyncCount > 0) return
   const requestVersion = ++weatherRequestVersion.value
   weatherLoading.value = true
 
@@ -322,12 +357,11 @@ async function loadWeather() {
       weather.value = result
     }
   } catch {
-    /*
-     * 请求失败时不要把 weather 清空。
-     * 这样网络暂时异常时，页面仍能保留上一次成功显示的天气。
-     */
     // 仅最新请求才提示错误，避免旧城市请求失败干扰当前城市。
     if (requestVersion === weatherRequestVersion.value) {
+      if (weather.value?.source === 'open-meteo') {
+        weather.value = { ...weather.value, source: 'stale_cache' }
+      }
       uni.showToast({
         title: '天气暂时无法更新',
         icon: 'none'
@@ -341,14 +375,24 @@ async function loadWeather() {
 }
 
 async function loadRecommend() {
+  if (profileLocationSyncCount > 0) return
   // 不拦截新请求：用户切换城市后，必须立刻按新城市重新查询。
   const requestVersion = ++recommendRequestVersion.value
   recommendLoading.value = true
+  recommendData.value = null
+  recommendError.value = false
 
   // 在发请求前保存当前地点，避免等待期间城市又被切换。
-  const requestData = locationStore.longitude !== null && locationStore.latitude !== null
-    ? { city: locationStore.city, longitude: locationStore.longitude, latitude: locationStore.latitude }
-    : { city: locationStore.city }
+  const requestData = {
+    city: locationStore.city,
+    locationSource: locationStore.locationSource || 'UNKNOWN',
+    coordinateSystem: locationStore.coordinateSystem || 'gcj02'
+  }
+  if (locationStore.province) requestData.province = locationStore.province
+  if (locationStore.longitude !== null && locationStore.latitude !== null) {
+    requestData.longitude = locationStore.longitude
+    requestData.latitude = locationStore.latitude
+  }
 
   try {
     const result = await getRecommend(requestData)
@@ -356,9 +400,10 @@ async function loadRecommend() {
     // 旧城市的请求即使后返回，也不能覆盖新城市的推荐内容。
     if (requestVersion === recommendRequestVersion.value) {
       recommendData.value = result
+      await loadFavoriteStatus()
     }
   } catch {
-    // 推荐服务未完成或临时异常时，不影响天气卡正常显示。
+    if (requestVersion === recommendRequestVersion.value) recommendError.value = true
   } finally {
     // 只有最后一次请求才能关闭加载状态。
     if (requestVersion === recommendRequestVersion.value) {
@@ -367,55 +412,87 @@ async function loadRecommend() {
   }
 }
 
-async function loadPointAccount() {
-  if (!userStore.isLoggedIn) {
-    brewGuideFreeAvailable.value = true
+async function loadAnalyticsPreference() {
+  const version = ++analyticsRequestVersion
+  const session = authSessionVersion.value
+  const sameRequest = () => version === analyticsRequestVersion && session === authSessionVersion.value
+  analyticsReady.value = false
+  if (!isLoggedIn.value) {
+    analyticsEnabled.value = false
+    analyticsLoading.value = false
     return
   }
+  analyticsLoading.value = true
   try {
-    brewGuideFreeAvailable.value = (await getPointAccount()).brewGuideFreeAvailable === true
+    const result = await getAnalyticsPreference()
+    if (sameRequest()) {
+      analyticsEnabled.value = result.enabled === true
+      analyticsReady.value = true
+    }
   } catch {
-    // 积分状态读取失败时保持当前文案；实际扣费仍以后端为准。
-  }
-}
-
-/*
- * 对当前推荐茶生成完整泡法。该接口需要登录；地点与首页天气、推荐使用同一份位置数据。
- */
-async function generateBrewGuide(recommendation) {
-  if (!userStore.isLoggedIn) {
-    uni.showToast({ title: '请先登录后使用 AI 泡法', icon: 'none' })
-    goLogin()
-    return
-  }
-
-  if (brewGuideLoadingTeaId.value !== null) return
-
-  brewGuideLoadingTeaId.value = recommendation.teaId
-  const requestData = {
-    teaId: recommendation.teaId,
-    city: locationStore.city,
-    requestId: createOperationId('brew')
-  }
-  if (locationStore.longitude !== null && locationStore.latitude !== null) {
-    requestData.longitude = locationStore.longitude
-    requestData.latitude = locationStore.latitude
-  }
-
-  try {
-    const result = await getBrewGuide(requestData)
-    brewGuide.value = result
-    brewGuideVisible.value = true
-    await loadPointAccount()
-  } catch {
-    // request.js 已统一显示接口或网络错误提示。
+    if (sameRequest()) analyticsReady.value = false
   } finally {
-    brewGuideLoadingTeaId.value = null
+    if (sameRequest()) analyticsLoading.value = false
   }
 }
 
-function closeBrewGuide() {
-  brewGuideVisible.value = false
+async function handleAnalyticsChange(event) {
+  if (!isLoggedIn.value || analyticsLoading.value || !analyticsReady.value) return
+  const enabled = event.detail.value === true
+  const oldValue = analyticsEnabled.value
+  const session = authSessionVersion.value
+  const version = ++analyticsRequestVersion
+  const sameRequest = () => version === analyticsRequestVersion && session === authSessionVersion.value
+  analyticsLoading.value = true
+  analyticsEnabled.value = enabled
+  try {
+    const result = await updateAnalyticsPreference(enabled)
+    if (sameRequest()) {
+      analyticsEnabled.value = result.enabled === true
+      if (analyticsEnabled.value) await loadRecommend()
+    }
+  } catch {
+    if (sameRequest()) analyticsEnabled.value = oldValue
+  } finally {
+    if (sameRequest()) analyticsLoading.value = false
+  }
+}
+
+watch(authSessionVersion, () => {
+  analyticsRequestVersion++
+  recommendRequestVersion.value++
+  weatherRequestVersion.value++
+  weather.value = null
+  analyticsEnabled.value = false
+  analyticsReady.value = false
+  analyticsLoading.value = false
+  recommendData.value = null
+  recommendLoading.value = false
+  recommendError.value = false
+  const session = authSessionVersion.value
+  profileLocationSyncCount = 0
+  if (initialized.value && isLoggedIn.value) {
+    profileLocationSyncCount = 1
+    loadAnalyticsPreference()
+    void syncProfileLocation().finally(() => {
+      if (!initialized.value) return
+      if (session === authSessionVersion.value && isLoggedIn.value) {
+        profileLocationSyncCount = 0
+        loadWeather()
+        loadRecommend()
+      }
+    })
+  } else {
+    if (initialized.value) {
+      loadWeather()
+      loadRecommend()
+    }
+  }
+}, { flush: 'sync' })
+
+function handleFavorite(teaId) {
+  if (!isLoggedIn.value) return goLogin()
+  if (!recommendLoading.value) toggleFavorite(teaId)
 }
 
 /*
@@ -429,14 +506,19 @@ function chooseCity() {
  * 用户确认手动选择的城市。
  */
 async function selectCity(city) {
+  const session = authSessionVersion.value
   cityPickerVisible.value = false
 
   locationStore.setLocation({
     city: city.name,
+    province: city.province ?? null,
+    locationSource: 'MANUAL',
+    locationConfirmed: true,
     displayLabel: city.name,
     longitude: city.longitude,
     latitude: city.latitude
   })
+  const revision = locationStore.revision
 
   /*
    * 已登录用户：把新城市保存到个人资料。
@@ -446,11 +528,13 @@ async function selectCity(city) {
     try {
       const updatedProfile = await updateProfile({
         city: city.name,
+        province: city.province,
+        locationSource: 'MANUAL',
         longitude: city.longitude,
         latitude: city.latitude
       })
 
-      userStore.setProfile(updatedProfile)
+      if (session === authSessionVersion.value && revision === locationStore.revision) userStore.setProfile(updatedProfile)
     } catch {
       uni.showToast({
         title: '城市保存失败，但仍可查看天气',
@@ -466,6 +550,7 @@ async function selectCity(city) {
  * 用户主动点击“定位”时调用。
  */
 async function useCurrentLocation() {
+  const session = authSessionVersion.value
   try {
     // 向手机或浏览器请求定位权限，并取得坐标。
     const location = await getCurrentLocation()
@@ -473,16 +558,22 @@ async function useCurrentLocation() {
     // “城市”保存真实行政区；“当前位置”只用作首页展示名称。
     // H5 只能取到坐标时，保留之前已保存的真实城市，绝不把“当前位置”写入后台。
     const city = location.city || await reverseGeocode(location.longitude, location.latitude)
+    if (session !== authSessionVersion.value) return
     locationStore.setLocation({
       city,
       displayLabel: location.displayLabel || city,
       longitude: location.longitude,
-      latitude: location.latitude
+      latitude: location.latitude,
+      coordinateSystem: location.coordinateSystem || 'gcj02',
+      locationConfirmed: true,
+      locationSource: 'GPS'
     })
+    const revision = locationStore.revision
 
     // 地点已变化，重新查询天气。
     await loadWeather()
     await loadRecommend()
+    if (session !== authSessionVersion.value || revision !== locationStore.revision) return
 
     /*
      * 已登录用户把定位到的城市和坐标保存至资料。
@@ -491,11 +582,13 @@ async function useCurrentLocation() {
     if (userStore.isLoggedIn && userStore.profile) {
       const updatedProfile = await updateProfile({
         city,
+        locationSource: 'GPS',
+        coordinateSystem: location.coordinateSystem || 'gcj02',
         longitude: location.longitude,
         latitude: location.latitude
       })
 
-      userStore.setProfile(updatedProfile)
+      if (session === authSessionVersion.value && revision === locationStore.revision) userStore.setProfile(updatedProfile)
     }
 
   } catch (error) {
@@ -756,6 +849,7 @@ function goAiChat() {
 
 .tea-info {
   flex: 1;
+  min-width: 0;
   margin-left: 20rpx;
 }
 
@@ -764,87 +858,21 @@ function goAiChat() {
   display: block;
 }
 
-.ai-brew-button {
+.favorite-button {
   flex-shrink: 0;
-  min-width: 132rpx;
-  padding: 0 18rpx;
-  margin: 0 0 0 16rpx;
-  border: 1rpx solid #175b43;
-  border-radius: 999rpx;
+  width: 144rpx;
+  margin: 0 0 0 14rpx;
+  padding: 0;
+  line-height: 62rpx;
+  border-radius: 32rpx;
+  border: 1px solid #61927e;
+  background: #fff;
   color: #175b43;
-  background: #f3f8f3;
-  font-size: 23rpx;
-  line-height: 58rpx;
+  font-size: 25rpx;
 }
-
-.ai-brew-button::after,
-.brew-guide-confirm::after {
-  border: 0;
-}
-
-.ai-brew-button[disabled] {
-  color: #8daa98;
-  border-color: #dce8de;
-  background: #f5f7f4;
-}
-
-.brew-guide-mask {
-  position: fixed;
-  z-index: 20;
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  background: rgba(24, 37, 30, 0.45);
-}
-
-.brew-guide-dialog {
-  box-sizing: border-box;
-  width: 100%;
-  max-height: 78vh;
-  padding: 36rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
-  border-radius: 32rpx 32rpx 0 0;
-  background: #ffffff;
-}
-
-.brew-guide-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.brew-guide-title {
-  color: #175b43;
-  font-size: 32rpx;
-  font-weight: 600;
-}
-
-.brew-guide-close {
-  padding: 0 10rpx;
-  color: #718578;
-  font-size: 48rpx;
-  line-height: 1;
-}
-
-.brew-guide-content {
-  max-height: 760rpx;
-  margin-top: 28rpx;
-  padding: 24rpx;
-  border-radius: 16rpx;
-  color: #405247;
-  background: #f7faf6;
-  font-size: 27rpx;
-  line-height: 1.8;
-  white-space: pre-wrap;
-}
-
-.brew-guide-confirm {
-  margin-top: 28rpx;
-  border: 0;
-  border-radius: 14rpx;
-  color: #ffffff;
-  background: #175b43;
-  font-size: 27rpx;
-}
+.favorite-button::after { border: none; }
+.favorite-active { background: #e5f3ea; border-color: #e5f3ea; }
+.favorite-button[disabled] { opacity: .65; }
 
 .tea-name {
   color: #26342d;
@@ -893,5 +921,29 @@ function goAiChat() {
 
 .login-button::after {
   border: 0;
+}
+.analytics-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+  padding: 24rpx;
+  margin-top: 24rpx;
+  background: #f3f7f4;
+  border-radius: 24rpx;
+}
+.analytics-setting-info { flex: 1; min-width: 0; }
+.analytics-setting-title {
+  display: block;
+  color: #175b43;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+.analytics-setting-description {
+  display: block;
+  color: #829389;
+  font-size: 22rpx;
+  line-height: 1.6;
+  margin-top: 8rpx;
 }
 </style>

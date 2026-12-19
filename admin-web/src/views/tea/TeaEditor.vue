@@ -1,9 +1,13 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { isCanceledAdminRequest } from '@/utils/request'
+import { adminViewSessionKey } from '@/stores/admin'
+import { inject, computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { uploadAdminImage } from '@/api/admin-images'
 import { createTea, getTeaDetail, updateTea } from '@/api/admin-teas'
 import { resolveAdminImageUrl } from '@/utils/image-url'
+
+const viewSession = inject(adminViewSessionKey, null)
 
 const props = defineProps({
   visible: Boolean,
@@ -45,6 +49,7 @@ async function initialize() {
   try {
     Object.assign(form, await getTeaDetail(props.teaId))
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '茶叶详情加载失败')
     emit('update:visible', false)
   } finally {
@@ -63,11 +68,12 @@ function close() {
 
 async function uploadTeaImage(option) {
   try {
-    const data = await uploadAdminImage('tea', option.file)
+    const data = await uploadAdminImage('tea', option.file, viewSession)
     form.imageUrl = data.imageUrl
     option.onSuccess(data)
     ElMessage.success('茶叶图片上传成功')
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     option.onError(error)
     ElMessage.error(error.message || '茶叶图片上传失败')
   }
@@ -82,12 +88,13 @@ async function save() {
   if (!valid) return
   saving.value = true
   try {
-    if (isEditing.value) await updateTea(props.teaId, form)
-    else await createTea(form)
+    if (isEditing.value) await updateTea(props.teaId, form, viewSession)
+    else await createTea(form, viewSession)
     ElMessage.success(isEditing.value ? '茶叶已更新' : '茶叶已新增')
     emit('saved')
     close()
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '保存失败，请稍后重试')
   } finally {
     saving.value = false

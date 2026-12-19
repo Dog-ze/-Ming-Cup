@@ -3,7 +3,7 @@
     <view class="balance-card">
       <text class="label">我的积分</text>
       <text class="balance">{{ balance }}</text>
-      <text class="tip">AI 问茶每次 10 积分，AI 泡法每日首次免费，之后 5 积分。</text>
+      <text class="tip">AI 问茶每次 10 积分。</text>
     </view>
     <view class="task-card">
       <view><text class="task-title">每日领取 20 积分</text><text class="task-tip">每天可领取一次</text></view>

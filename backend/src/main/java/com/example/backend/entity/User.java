@@ -20,6 +20,8 @@ public class User {
     private String city;
     private BigDecimal longitude;
     private BigDecimal latitude;
+    private String confirmedProvinceCode;
+    private String confirmedCityCode;
     /** 0 停用，1 启用。 */
     private Integer status;
     @TableField("created_at") private LocalDateTime createdAt;

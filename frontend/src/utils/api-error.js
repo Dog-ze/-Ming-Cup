@@ -1,15 +1,18 @@
-// 401：未授权；40101：旧版登录失效；40103：账号被停用
+// 401：未授权；40101：登录失效；40103：账号被停用。
 export const AUTH_ERROR_CODES = [401, 40101, 40103]
 
 /**
- * 判断错误是否表示「登录态已失效」。
- * 仅当错误对象携带 AUTH_ERROR_CODES 中的业务码时返回 true；
- * 网络错误（如 { code: 'NETWORK_ERROR' }）、未定义的错误、
- * 以及普通 Error 实例一律返回 false，
- * 避免短暂的网络失败被误判成需要退出登录。
+ * 后端 Result.code 是 Java int。兼容数字和规范的十进制整数字符串。
+ * 先验证类型和格式，避免 Number(null)、Number(false) 等变成成功码 0。
  */
+export function normalizeApiCode(value) {
+  if (typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value)) {
+    value = Number(value)
+  }
+  return Number.isInteger(value) && value >= 0 && value <= 2147483647 ? value : null
+}
+
 export function isAuthExpiredError(error) {
-  if (!error || typeof error !== 'object') return false
-  if (error.isStaleSessionError) return false
-  return AUTH_ERROR_CODES.includes(Number(error.code))
+  if (!error || typeof error !== 'object' || error.isStaleSessionError) return false
+  return AUTH_ERROR_CODES.includes(normalizeApiCode(error.code))
 }

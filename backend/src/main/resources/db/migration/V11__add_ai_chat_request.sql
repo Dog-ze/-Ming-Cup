@@ -1,0 +1,22 @@
+create table ai_chat_request (
+    id bigint auto_increment primary key comment '问茶结算记录 ID',
+    user_id bigint not null comment '用户 ID',
+    request_id varchar(64) not null comment '客户端请求编号',
+    charged_points int not null comment '实际扣除积分，退款以该金额为准',
+    status varchar(32) not null default 'PROCESSING' comment '结算状态',
+    retry_count int not null default 0 comment '退款已尝试次数',
+    attempt_token varchar(64) not null comment '本次执行令牌，用于隔离过期执行者',
+    error_reason varchar(500) null comment '异常原因',
+    refund_error_reason varchar(500) null comment '最近一次退款失败原因',
+    delivery_started_at datetime(3) null comment '首次向客户端发送正文的时间',
+    refund_next_retry_at datetime(3) null comment '下次允许尝试退款的时间',
+    finished_at datetime(3) null comment '进入人工核对或最终完成的时间',
+    created_at datetime(3) not null default current_timestamp(3),
+    updated_at datetime(3) not null default current_timestamp(3) on update current_timestamp(3),
+    constraint uk_ai_chat_request_user_request unique (user_id, request_id),
+    constraint chk_ai_chat_request_points check (charged_points > 0),
+    constraint chk_ai_chat_request_retry check (retry_count >= 0),
+    index idx_ai_chat_request_status_updated (status, updated_at),
+    index idx_ai_chat_request_refund_due (status, refund_next_retry_at, retry_count),
+    index idx_ai_chat_request_created (created_at)
+) engine=InnoDB default charset=utf8mb4 comment 'AI问茶积分结算及退款补偿记录';

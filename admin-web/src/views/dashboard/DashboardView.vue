@@ -1,4 +1,5 @@
 <script setup>
+import { isCanceledAdminRequest } from '@/utils/request'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -31,6 +32,7 @@ async function loadDashboard({ keepContent = false } = {}) {
   try {
     dashboard.value = await getDashboard(trendDays.value)
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     errorMessage.value = error.message || '数据暂时不可用，请稍后重试'
     if (keepContent) ElMessage.error(errorMessage.value)
   } finally {

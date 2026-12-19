@@ -3,6 +3,7 @@ package com.example.backend.security;
 import com.example.backend.common.Result;
 import com.example.backend.entity.User;
 import com.example.backend.mapper.UserMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,6 +102,41 @@ class JwtFlowIntegrationTest {
         assertThatThrownBy(CurrentUser::id)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("当前请求未登录");
+    }
+
+    @AfterEach
+    void clearTestIdentity() {
+        CurrentUser.clear();
+    }
+
+    @Test
+    void invalidTokenOnOptionalPathRejectsAndClearsPreviousUser() throws Exception {
+        CurrentUser.set(42L);
+        mockMvc.perform(get("/api/recommend").header("Authorization", "Bearer bad-token"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(40101));
+        assertThat(CurrentUser.idOrNull()).isNull();
+    }
+
+    @Test
+    void missingTokenOnProtectedPathClearsPreviousUser() throws Exception {
+        CurrentUser.set(42L);
+        mockMvc.perform(get("/api/secure-test"))
+                .andExpect(jsonPath("$.code").value(40101));
+        assertThat(CurrentUser.idOrNull()).isNull();
+    }
+
+    @Test
+    void optionalAndNonMethodBranchesStartAnonymous() {
+        var interceptor = webApplicationContext.getBean(JwtInterceptor.class);
+        var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/recommend");
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        var handler = org.mockito.Mockito.mock(org.springframework.web.method.HandlerMethod.class);
+        CurrentUser.set(42L);
+        assertThat(interceptor.preHandle(request, response, handler)).isTrue();
+        assertThat(CurrentUser.idOrNull()).isNull();
+        CurrentUser.set(42L);
+        assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
+        assertThat(CurrentUser.idOrNull()).isNull();
     }
 
     @RestController

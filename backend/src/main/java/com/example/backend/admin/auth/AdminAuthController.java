@@ -5,6 +5,7 @@ import com.example.backend.admin.auth.vo.AdminLoginVO;
 import com.example.backend.admin.auth.vo.AdminProfileVO;
 import com.example.backend.common.Result;
 import com.example.backend.security.AdminCurrentUser;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.AllArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,8 +26,9 @@ public class AdminAuthController {
      * @return 登录结果，包括管理员信息和 JWT token
      */
     @PostMapping("/login")
-    public Result<AdminLoginVO> login(@Valid @RequestBody AdminLoginRequest request) {
-        return Result.ok(adminAuthService.login(request));
+    public Result<AdminLoginVO> login(@Valid @RequestBody AdminLoginRequest request,
+                                      HttpServletRequest httpRequest) {
+        return Result.ok(adminAuthService.login(request, httpRequest.getRemoteAddr()));
     }
 
     /**

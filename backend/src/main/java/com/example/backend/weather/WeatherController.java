@@ -22,6 +22,6 @@ public class WeatherController {
             @RequestParam(required = false) BigDecimal longitude,
             @RequestParam(required = false) BigDecimal latitude
     ) {
-        return Result.ok(weatherService.getWeather(city, longitude, latitude));
+        return Result.ok(weatherService.getPublicWeather(city, longitude, latitude));
     }
 }

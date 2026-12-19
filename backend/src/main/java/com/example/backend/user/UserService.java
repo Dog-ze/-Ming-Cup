@@ -3,6 +3,8 @@ package com.example.backend.user;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.example.backend.common.BizException;
+import com.example.backend.analytics.region.RecommendRegionService;
+import java.util.Objects;
 import com.example.backend.entity.Questionnaire;
 import com.example.backend.entity.User;
 import com.example.backend.mapper.QuestionnaireMapper;
@@ -20,6 +22,7 @@ public class UserService {
 
     private final UserMapper userMapper;
     private final QuestionnaireMapper questionnaireMapper;
+    private final RecommendRegionService regionService;
 
     /**
      * 获取当前登录用户的个人信息。
@@ -41,6 +44,20 @@ public class UserService {
     @Transactional
     public UserProfileResponse updateProfile(ProfileUpdateRequest request) {
         User user = findCurrentUser();
+        boolean cityChanged = !Objects.equals(user.getCity(), request.city().trim());
+        boolean coordinatesChanged = !sameCoordinate(user.getLongitude(), request.longitude())
+                || !sameCoordinate(user.getLatitude(), request.latitude());
+        if (request.locationSource() != null) {
+            var region = regionService.resolve(request.province(), request.city(), request.locationSource(),
+                    request.longitude(), request.latitude(), request.coordinateSystem());
+            // 定位解析的城市必须与实际保存的城市相符。
+            boolean confirmed = region.isKnown() && regionService.matchesCity(region, request.city());
+            user.setConfirmedProvinceCode(confirmed ? region.provinceCode() : null);
+            user.setConfirmedCityCode(confirmed ? region.cityCode() : null);
+        } else if (cityChanged || coordinatesChanged) {
+            user.setConfirmedProvinceCode(null);
+            user.setConfirmedCityCode(null);
+        }
         // 城市定位等场景不会传头像；此时保留用户原来的头像，避免被意外清空。
         if (request.avatar() != null) {
             user.setAvatar(request.avatar());
@@ -53,9 +70,15 @@ public class UserService {
                 .set(request.avatar() != null, User::getAvatar, user.getAvatar())
                 .set(User::getCity, user.getCity())
                 .set(User::getLongitude, user.getLongitude())
-                .set(User::getLatitude, user.getLatitude()));
+                .set(User::getLatitude, user.getLatitude())
+                .set(User::getConfirmedProvinceCode, user.getConfirmedProvinceCode())
+                .set(User::getConfirmedCityCode, user.getConfirmedCityCode()));
 
         return UserProfileResponse.from(user, hasCompletedQuestionnaire(user.getId()));
+    }
+
+    private static boolean sameCoordinate(java.math.BigDecimal a, java.math.BigDecimal b) {
+        return a == null ? b == null : b != null && a.compareTo(b) == 0;
     }
 
     /**

@@ -1,4 +1,5 @@
 <script setup>
+import { isCanceledAdminRequest } from '@/utils/request'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
@@ -78,6 +79,7 @@ async function loadUsers(resetPage = false) {
     rows.value = data.list
     total.value = data.total
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     errorMessage.value = error.message || '用户数据加载失败，请稍后重试'
     ElMessage.error(errorMessage.value)
   } finally {
@@ -110,6 +112,7 @@ async function loadTeaRecords(resetPage = false) {
     recordRows.value = data.list
     recordTotal.value = data.total
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '品茶记录加载失败，请稍后重试')
   } finally {
     recordLoading.value = false
@@ -131,6 +134,7 @@ async function openQuestionnaire(row) {
   try {
     questionnaire.value = await getUserQuestionnaire(row.userId)
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     questionnaireDialogVisible.value = false
     ElMessage.error(error.message || '问卷加载失败，请稍后重试')
   } finally {
@@ -145,6 +149,7 @@ async function openStatistics() {
   try {
     statistics.value = await getQuestionnaireStatistics(statisticParams())
   } catch (error) {
+    if (isCanceledAdminRequest(error)) return
     statisticsDialogVisible.value = false
     ElMessage.error(error.message || '问卷统计加载失败，请稍后重试')
   } finally {

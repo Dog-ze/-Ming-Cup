@@ -6,6 +6,7 @@ import com.example.backend.admin.tea.vo.AdminTeaDetailVO;
 import com.example.backend.admin.operationlog.AdminOperationLogService;
 import com.example.backend.entity.Tea;
 import com.example.backend.mapper.TeaMapper;
+import com.example.backend.mapper.TeaRecommendFeedbackMapper;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
@@ -37,8 +38,9 @@ class AdminTeaServiceTest {
     void createMapsTheAdminRequestToExistingTeaColumns() {
         AdminTeaMapper adminTeaMapper = mock(AdminTeaMapper.class);
         TeaMapper teaMapper = mock(TeaMapper.class);
+        TeaRecommendFeedbackMapper feedbackMapper = mock(TeaRecommendFeedbackMapper.class);
         AdminTeaService service = new AdminTeaService(
-                adminTeaMapper, teaMapper, mock(AdminOperationLogService.class)
+                adminTeaMapper, teaMapper, mock(AdminOperationLogService.class), feedbackMapper
         );
         AdminTeaSaveRequest request = new AdminTeaSaveRequest(
                 "西湖龙井", "绿茶", "凉", "中", "[\"清淡鲜爽\"]", "[\"提神\"]",
@@ -64,8 +66,9 @@ class AdminTeaServiceTest {
     void deleteRemovesAnExistingTea() {
         AdminTeaMapper adminTeaMapper = mock(AdminTeaMapper.class);
         TeaMapper teaMapper = mock(TeaMapper.class);
+        TeaRecommendFeedbackMapper feedbackMapper = mock(TeaRecommendFeedbackMapper.class);
         AdminTeaService service = new AdminTeaService(
-                adminTeaMapper, teaMapper, mock(AdminOperationLogService.class)
+                adminTeaMapper, teaMapper, mock(AdminOperationLogService.class), feedbackMapper
         );
         when(adminTeaMapper.selectDetailById(8L)).thenReturn(new AdminTeaDetailVO(
                 8L, "白毫银针", "白茶", "凉", "低", "[]", "[]", "适中",
@@ -74,15 +77,18 @@ class AdminTeaServiceTest {
 
         service.delete(8L);
 
-        verify(teaMapper).deleteById(8L);
+        var order = org.mockito.Mockito.inOrder(teaMapper, feedbackMapper);
+        order.verify(teaMapper).deleteById(8L);
+        order.verify(feedbackMapper).deleteByTeaId(8L);
     }
 
     @Test
     void updateWritesNullImageUrlSoExistingImageIsRemoved() {
         AdminTeaMapper adminTeaMapper = mock(AdminTeaMapper.class);
         TeaMapper teaMapper = mock(TeaMapper.class);
+        TeaRecommendFeedbackMapper feedbackMapper = mock(TeaRecommendFeedbackMapper.class);
         AdminTeaService service = new AdminTeaService(
-                adminTeaMapper, teaMapper, mock(AdminOperationLogService.class)
+                adminTeaMapper, teaMapper, mock(AdminOperationLogService.class), feedbackMapper
         );
         when(adminTeaMapper.selectDetailById(8L)).thenReturn(new AdminTeaDetailVO(
                 8L, "白毫银针", "白茶", "凉", "低", "[]", "[]", "适中",

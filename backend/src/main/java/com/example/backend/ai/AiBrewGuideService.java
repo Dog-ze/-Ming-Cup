@@ -1,6 +1,7 @@
 package com.example.backend.ai;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.example.backend.ai.AiFailureLog.Stage;
 import com.example.backend.ai.dto.BrewGuideRequest;
 import com.example.backend.ai.vo.BrewGuideVO;
 import com.example.backend.common.BizException;
@@ -72,13 +73,22 @@ public class AiBrewGuideService {
         rateLimiter.check(userId, "brew-guide");
         String requestId = request.requestId();
         boolean free = pointService.prepareBrewGuide(userId, requestId);
+        var trace = new AiFailureLog(requestId, Stage.BREW_GUIDE);
         try {
             String answer = deepSeekClient.complete(systemPrompt(), buildUserPrompt(tea, questionnaire, weather),
                     properties.getBrewGuideMaxTokens());
+            trace.stage(Stage.BREW_COMPLETE);
             if (free) pointService.completeFreeBrewGuide(userId, requestId);
             return new BrewGuideVO(tea.getId(), tea.getName(), answer);
         } catch (RuntimeException exception) {
-            if (free) pointService.failFreeBrewGuide(userId, requestId); else pointService.refundBrewGuide(userId, requestId);
+            trace.failed(exception);
+            trace.stage(Stage.BREW_REFUND);
+            try {
+                if (free) pointService.failFreeBrewGuide(userId, requestId); else pointService.refundBrewGuide(userId, requestId);
+            } catch (RuntimeException refundFailure) {
+                trace.failed(refundFailure);
+                throw refundFailure;
+            }
             throw exception;
         }
     }

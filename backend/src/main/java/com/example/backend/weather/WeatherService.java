@@ -13,8 +13,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 
 @Service
 @AllArgsConstructor
@@ -27,41 +27,89 @@ public class WeatherService {
     private final Cache<String, WeatherResponse> weatherCache;
     @Qualifier("lastSuccessfulWeatherCache")
     private final Cache<String, WeatherResponse> lastSuccessfulWeatherCache;
+    private final Clock clock;
 
-    /*
-     * 查询天气的总入口。
-     */
+    /** 公开天气和旧版问茶只看本次输入，缺失时使用系统默认地点。 */
+    public WeatherResponse getPublicWeather(String city, BigDecimal longitude, BigDecimal latitude) {
+        return lookup(city, longitude, latitude, null);
+    }
+
+    /** 同步推荐和泡茶建议允许使用当前登录用户的资料兜底。 */
     public WeatherResponse getWeather(String city, BigDecimal longitude, BigDecimal latitude) {
-        // 先检查经纬度是否正确。
+        return lookup(city, longitude, latitude, CurrentUser.idOrNull());
+    }
+
+    private WeatherResponse lookup(String city, BigDecimal longitude, BigDecimal latitude, Long profileUserId) {
         validateCoordinates(longitude, latitude);
-        GeoLocation location = resolveLocation(city, longitude, latitude);
-        String cacheKey = location.longitude() + "," + location.latitude();
+        GeoLocation location = resolveLocation(city, longitude, latitude, profileUserId);
+        return loadWeather(location);
+    }
+
+    /** 问茶只取用户已确认地点的天气，解析失败时不切换到其他城市。 */
+    public WeatherResponse getWeatherForChat(String city, BigDecimal longitude, BigDecimal latitude) {
+        validateCoordinates(longitude, latitude);
+        GeoLocation location = longitude == null ? geocode(city)
+                : new GeoLocation(city == null || city.isBlank() ? "当前位置" : city.trim(), longitude, latitude);
+        if (location == null) return null;
+        WeatherResponse weather = loadWeather(location);
+        return isUsableForChat(weather) ? weather : null;
+    }
+
+    /** AI 模块与天气模块共用这一处规则，避免来源、字段或有效期校验发生漂移。 */
+    public boolean isUsableForChat(WeatherResponse weather) {
+        return WeatherValidity.isReliableForChat(
+                weather, properties.getCacheMinutes(), OffsetDateTime.now(clock));
+    }
+
+    private WeatherResponse loadWeather(GeoLocation location) {
+        String cacheKey = location.longitude().stripTrailingZeros() + ","
+                + location.latitude().stripTrailingZeros();
 
         WeatherResponse fresh = weatherCache.getIfPresent(cacheKey);
-        if (fresh != null) {
-            return fresh;
+        if (isUsableForChat(fresh)) {
+            // 气象数据可按坐标复用，地点名称属于本次请求。
+            return new WeatherResponse(
+                    location.city(), location.longitude(), location.latitude(), fresh.temperature(),
+                    fresh.humidity(), fresh.weatherText(), fresh.climateTag(), fresh.source(), fresh.updatedAt()
+            );
         }
 
+        WeatherResponse latest;
         try {
-            WeatherResponse latest = openMeteoClient.fetch(
+            latest = openMeteoClient.fetch(
                     location.city(),
                     location.longitude(),
                     location.latitude()
             );
+        } catch (Exception ignored) {
+            latest = null;
+        }
+
+        if (isUsableForChat(latest)) {
             weatherCache.put(cacheKey, latest);
             lastSuccessfulWeatherCache.put(cacheKey, latest);
             return latest;
-        } catch (Exception ignored) {
-            WeatherResponse stale = lastSuccessfulWeatherCache.getIfPresent(cacheKey);
-            if (stale != null && !isStaleExpired(stale)) {
-                return new WeatherResponse(
-                        stale.city(), stale.longitude(), stale.latitude(), stale.temperature(),
-                        stale.humidity(), stale.weatherText(), stale.climateTag(),
-                        "stale_cache", stale.updatedAt()
-                );
-            }
-            return fallback(location);
         }
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        int staleMinutes = properties.getStaleCacheMinutes();
+        WeatherResponse stale = lastSuccessfulWeatherCache.getIfPresent(cacheKey);
+        if (!WeatherValidity.isReliableForChat(stale, staleMinutes, now)) {
+            stale = null;
+        }
+        if (WeatherValidity.isReliableForChat(latest, staleMinutes, now)
+                && (stale == null || latest.updatedAt().isAfter(stale.updatedAt()))) {
+            lastSuccessfulWeatherCache.put(cacheKey, latest);
+            stale = latest;
+        }
+        if (stale != null) {
+            return new WeatherResponse(
+                    location.city(), location.longitude(), location.latitude(), stale.temperature(),
+                    stale.humidity(), stale.weatherText(), stale.climateTag(),
+                    "stale_cache", stale.updatedAt()
+            );
+        }
+        return fallback(location);
     }
 
     /*
@@ -70,11 +118,12 @@ public class WeatherService {
      * 顺序：
      * 1. 前端传了经纬度。
      * 2. 前端传了城市。
-     * 3. 登录用户资料中保存的经纬度。
+     * 3. 仅允许资料兜底的业务可读取登录用户保存的经纬度。
      * 4. 登录用户资料中保存的城市。
-     * 5. 默认北京市。
+     * 5. 系统配置的默认地点。
      */
-    private GeoLocation resolveLocation(String city, BigDecimal longitude, BigDecimal latitude) {
+    private GeoLocation resolveLocation(String city, BigDecimal longitude, BigDecimal latitude,
+                                        Long profileUserId) {
         if (longitude != null) {
             return new GeoLocation(
                     city == null || city.isBlank() ? "当前位置" : city.trim(),
@@ -86,7 +135,7 @@ public class WeatherService {
         if (requestCityLocation != null) {
             return requestCityLocation;
         }
-        GeoLocation profileLocation = getProfileLocation();
+        GeoLocation profileLocation = getProfileLocation(profileUserId);
         if (profileLocation != null) {
             return profileLocation;
         }
@@ -136,12 +185,8 @@ public class WeatherService {
         }
     }
 
-    /*
-     * 读取当前登录用户资料中的地点。
-     * 游客访问时 CurrentUser.idOrNull() 会返回 null。
-     */
-    private GeoLocation getProfileLocation() {
-        Long userId = CurrentUser.idOrNull();
+    /** 只使用上层传入的身份，公开请求传 null，禁止查询用户表。 */
+    private GeoLocation getProfileLocation(Long userId) {
         if (userId == null) {
             return null;
         }
@@ -210,14 +255,7 @@ public class WeatherService {
                 "天气服务暂不可用",
                 "mild",
                 "fallback",
-                OffsetDateTime.now(ZoneOffset.ofHours(8))
-        );
-    }
-
-    private boolean isStaleExpired(WeatherResponse weather) {
-        return weather.updatedAt().isBefore(
-                OffsetDateTime.now(ZoneOffset.ofHours(8))
-                        .minusMinutes(properties.getStaleCacheMinutes())
+                OffsetDateTime.now(clock)
         );
     }
 }

@@ -1,6 +1,9 @@
 <script>
 import { useUserStore } from '@/store/user.js'
+import { watch } from 'vue'
+import { authSessionVersion } from '@/utils/auth-session.js'
 import { initCustomTabBar } from '@/utils/tab-bar.js'
+import { resumeAiChatReceipts } from '@/api/ai-chat.js'
 
 export default {
   onLaunch() {
@@ -10,7 +13,13 @@ export default {
 
     // 游客可直接使用“今日一品”，因此此处不跳转登录页。
     // 若本地已有资料，则恢复到 Pinia，供已登录页面使用。
-    useUserStore().restoreProfile()
+    const userStore = useUserStore()
+    userStore.restoreProfile()
+    watch(authSessionVersion, () => userStore.resetProfileForSession(), { flush: 'sync' })
+    watch(authSessionVersion, () => void resumeAiChatReceipts(), { flush: 'sync' })
+  },
+  onShow() {
+    void resumeAiChatReceipts()
   },
 }
 </script>

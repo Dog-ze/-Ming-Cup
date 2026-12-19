@@ -31,9 +31,10 @@ test('路由包含登录页和受保护的后台功能页', async () => {
   assert.match(source, /\/stores/)
 })
 
-test('管理员状态使用独立的本地存储键', async () => {
-  const source = await read('src/stores/admin.js')
+test('管理员状态使用独立的存储空间，并可迁移旧登录缓存', async () => {
+  const source = await read('src/stores/admin-session-storage.js')
 
+  assert.match(source, /admin-web-auth/)
   assert.match(source, /admin_token/)
   assert.match(source, /admin_profile/)
 })

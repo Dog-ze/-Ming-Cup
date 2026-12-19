@@ -46,7 +46,13 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        addUploadHandler(registry, "/uploads/records/**", recordImageProperties.getRecordDirectory());
+        // 记录照片默认保持既有公开静态策略。确认照片需要私有后显式开启 private-access：
+        // 此时不再暴露 /uploads/records/** 静态映射，只能走带 JWT 的
+        // /api/records/images/{uuid}.{ext}/content 并校验当前用户是文件所有者。
+        // 头像、后台图片、店铺图片仍各自保持原路径，不能套用记录图片的规则。
+        if (!recordImageProperties.isPrivateAccess()) {
+            addUploadHandler(registry, "/uploads/records/**", recordImageProperties.getRecordDirectory());
+        }
         addUploadHandler(registry, "/uploads/avatars/**", avatarProperties.getDirectory());
         addUploadHandler(registry, "/uploads/admin/**", adminImageProperties.getDirectory());
         addUploadHandler(registry, "/uploads/stores/**", storeImageProperties.getDirectory());
