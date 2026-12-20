@@ -53,7 +53,7 @@ public class AiChatRetry {
     private static boolean retryable(DeepSeekException failure, Stage stage) {
         return switch (failure.reason) {
             case "CONNECT_TIMEOUT" -> true;
-            case "INVALID_CLASSIFICATION" -> stage == Stage.CLASSIFY;
+            case "INVALID_CLASSIFICATION", "EMPTY_RESPONSE" -> stage == Stage.CLASSIFY;
             case "UPSTREAM_HTTP" -> switch (failure.httpStatus) {
                 case "502", "503", "504" -> true;
                 default -> false;

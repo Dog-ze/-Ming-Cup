@@ -12,6 +12,7 @@ import java.security.*;
 import java.time.Instant;
 import java.util.*;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import static com.example.backend.ai.TeaQuestionClassifier.*;
 
 final class RecommendationSession {
@@ -19,6 +20,10 @@ final class RecommendationSession {
             "clearName","clearExclusions","soft","removeSoft","clearSoft","similar","clearSimilar","repeat","noRepeat");
     static final int INVALID_STATE = 40071;
     static final int STATE_LIMIT = 40072;
+    private static final Pattern OTHER_CHOICES = Pattern.compile(
+            "(?:还有其他的吗|还有别的吗|换一款|再推荐一款|还有其他选择吗"
+                    + "|按照刚才的需求[，,]还有其他(?:选择吗|茶叶可以推荐吗)"
+                    + "|除了([^，,。！？!?\\r\\n]{1,64})[，,]还有其他符合刚才需求的茶吗)[？?]?");
     record Change(Result base, Map<String,String> delta, String question) {}
 
     static boolean asking(String raw) {
@@ -48,6 +53,11 @@ final class RecommendationSession {
                   String name, List<String> omitted, List<String> soft, int count) {
         static Filter empty() { return new Filter(null,null,FavoriteMode.NONE,false,false,null,List.of(),List.of(),1); }
         String mode() { return (similar ? "SIMILAR_" : "") + favorite.name(); }
+
+        Filter withoutName() {
+            if (name == null) return this;
+            return new Filter(category, strength, favorite, similar, repeat, null, omitted, soft, count);
+        }
 
         Filter merge(Change change) {
             var d = change.delta();
@@ -132,8 +142,11 @@ final class RecommendationSession {
 
         Plan direct(String raw) {
             String q = raw.strip().replaceAll("[。！!]+$","");
-            if (filter!=null && q.matches("(?:还有其他的吗|还有别的吗)[？?]?"))
-                return plan(filter,RecommendationAction.ALTERNATIVE);
+            var otherChoices = OTHER_CHOICES.matcher(q);
+            if (filter != null && otherChoices.matches()) {
+                var next = plan(filter.withoutName(), RecommendationAction.ALTERNATIVE);
+                return new Plan(next.state(), next.result(), false, next.rejected(), otherChoices.group(1));
+            }
             if (asking(raw)) {
                 if (filter!=null && (q.matches(".*(?:重复推荐|允许推荐|调整推荐：).*|(?:可以|好|好的|行|同意|确认|可以的|好啊)(?:吗|么|呢|嘛)?[?？。！!]*")
                         || options.stream().anyMatch(o -> q.contains(o.label()))))
@@ -160,7 +173,6 @@ final class RecommendationSession {
                 if (q.matches("(?:口味|浓淡)?(?:改成|改为|换成|换为|调到|调成)?"+s.getLabel()+"(?:口味|一点)?"))
                     return plan(filter.adjust(new Option("strength",s.getLabel(),"")),RecommendationAction.REFINE);
             }
-            if (q.matches("还有其他的吗|换一款|还有别的吗|再推荐一款")) return plan(filter,RecommendationAction.ALTERNATIVE);
             if (q.equals("允许重复推荐")) return plan(filter.adjust(new Option("repeat",null,"")),RecommendationAction.REFINE);
             return null;
         }
@@ -180,6 +192,7 @@ final class RecommendationSession {
             if (!fresh && !options.isEmpty() && c.delta().keySet().stream()
                     .filter(k->Set.of("category","strength","favorite","repeat").contains(k)).count()>1)
                 return new Plan(this,null,true);
+            if (action == RecommendationAction.ALTERNATIVE) initial = initial.withoutName();
             return plan(initial.merge(c),action);
         }
         Plan plan(Filter next, RecommendationAction action) {
@@ -187,11 +200,16 @@ final class RecommendationSession {
             var b = new Result(Scope.IN_SCOPE, Intent.RECOMMEND,next.name,
                     "按当前条件推荐，其他要求："+next.soft+(next.similar?"，须与我的收藏相似":""),
                     next.count,mode,action,next.category,next.strength);
-            return new Plan(update(next,List.of(),List.of()),b,false);
+            // 换茶仅本轮排除已推荐项，以后仍保留用户的重复偏好。
+            var state = update(next, List.of(), List.of());
+            return new Plan(state, b, false, action == RecommendationAction.ALTERNATIVE && next.repeat() ? seen : List.of());
         }
     }
-    record Plan(State state, Result result,boolean clarify,List<Long> rejected) {
+    record Plan(State state, Result result, boolean clarify, List<Long> rejected, String excludedTeaName) {
         Plan(State state,Result result,boolean clarify) { this(state,result,clarify,List.of()); }
+        Plan(State state, Result result, boolean clarify, List<Long> rejected) {
+            this(state, result, clarify, rejected, null);
+        }
         Result classification() {
             return clarify ? new Result(Scope.UNCLEAR,null,null,null) : result;
         }

@@ -37,6 +37,7 @@ const reasons = {
   CONNECT_TIMEOUT: 'AI 连接超时', READ_TIMEOUT: 'AI 响应超时', DNS_ERROR: '域名解析异常',
   TLS_ERROR: '安全连接异常', CONNECT_ERROR: 'AI 服务连接失败', INVALID_RESPONSE: 'AI 响应格式错误',
   INVALID_CLASSIFICATION: 'AI 分类格式错误', EMPTY_RESPONSE: 'AI 返回内容为空',
+  INVALID_RECOMMENDATION: 'AI 推荐格式错误或茶叶超出候选范围',
   STREAM_INTERRUPTED: '回答传输中断', STREAM_ERROR: '流式回答异常', INCOMPLETE_ANSWER: 'AI 回答不完整',
   MISSING_CONFIG: 'AI 服务配置缺失', LOCAL_BUSY: 'AI 服务繁忙', IO_ERROR: '网络读写异常',
   CLIENT_ERROR: 'AI 客户端异常', UPSTREAM_HTTP_400: '上游请求参数错误',

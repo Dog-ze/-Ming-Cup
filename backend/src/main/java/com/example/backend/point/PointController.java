@@ -15,6 +15,7 @@ import com.example.backend.point.vo.PointTransactionPageVO;
 @RequiredArgsConstructor
 public class PointController {
     private final PointService pointService;
+    private final PointProperties pointProperties;
 
     /**
      * 查询积分账户
@@ -23,7 +24,11 @@ public class PointController {
     @GetMapping("/account")
     public Result<Map<String, Object>> account() {
         Long userId = CurrentUser.id();
-        return Result.ok(Map.of("balance", pointService.balance(userId), "brewGuideFreeAvailable", pointService.isBrewGuideFreeAvailable(userId), "dailyClaimed", pointService.isDailyClaimed(userId)));
+        return Result.ok(Map.of(
+                "balance", pointService.balance(userId),
+                "chatCost", pointProperties.getChatCost(),
+                "brewGuideFreeAvailable", pointService.isBrewGuideFreeAvailable(userId),
+                "dailyClaimed", pointService.isDailyClaimed(userId)));
     }
 
     /**

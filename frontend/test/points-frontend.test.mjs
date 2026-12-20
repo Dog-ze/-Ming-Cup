@@ -24,11 +24,13 @@ test('个人页和 AI 页面展示积分入口与扣费规则', async () => {
   assert.match(profile, /积分中心/)
   assert.doesNotMatch(home, /今日首次免费|5 积分|brewGuide|getPointAccount/i)
   assert.match(home, /goAiChat/)
-  assert.match(chat, /每次问茶消耗 10 积分/)
+  assert.match(chat, /每次问茶消耗 {{ chatCost }} 积分/)
+  assert.match(chat, /getPointAccount\(/)
 })
 
 test('积分中心不再展示已下线的独立泡法收费规则', async () => {
   const points = await read('src/pages/points/points.vue')
   assert.doesNotMatch(points, /AI 泡法每日首次免费/)
-  assert.match(points, /AI 问茶每次 10 积分/)
+  assert.match(points, /AI 问茶每次 {{ chatCost }} 积分/)
+  assert.match(points, /account\.chatCost/)
 })

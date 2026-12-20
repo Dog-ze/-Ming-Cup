@@ -74,6 +74,7 @@ test('保留上海时间及毫秒精度', () => {
 
 test('展示已知与未知异常原因', () => {
   assert.equal(errorReason('UPSTREAM_HTTP_503'), '上游服务不可用')
+  assert.equal(errorReason('INVALID_RECOMMENDATION'), 'AI 推荐格式错误或茶叶超出候选范围')
   assert.match(errorReason('BIZ_400'), /400/)
   assert.match(errorReason('UPSTREAM_HTTP_501'), /501/)
   assert.match(errorReason('OTHER'), /OTHER/)

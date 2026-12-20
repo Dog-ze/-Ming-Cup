@@ -133,10 +133,23 @@ class AiChatRetryTest {
     }
 
     @Test
-    void invalidClassificationIsNotRetryableForAnswers() {
+    void emptyClassificationRetriesOnceWithinTheSameRequest() {
+        var attempt = session();
+        String result = attempt.classify(() -> {
+            if (calls.incrementAndGet() == 1) throw new DeepSeekException("EMPTY_RESPONSE", "empty");
+            return "ok";
+        });
+        assertThat(result).isEqualTo("ok");
+        assertThat(attempt.retryCount()).isOne();
+        assertThat(calls.get()).isEqualTo(2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INVALID_CLASSIFICATION", "EMPTY_RESPONSE"})
+    void classificationFailuresAreNotRetryableForAnswers(String reason) {
         assertThatThrownBy(() -> session().answer(publish -> {
             calls.incrementAndGet();
-            throw new DeepSeekException("INVALID_CLASSIFICATION", "分类异常");
+            throw new DeepSeekException(reason, "分类异常");
         }, ignored -> {})).isInstanceOf(DeepSeekException.class);
         assertThat(calls.get()).isOne();
     }

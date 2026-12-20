@@ -27,7 +27,7 @@ public class AiQuestionLogService {
             "CONNECT_TIMEOUT", "READ_TIMEOUT", "DNS_ERROR", "TLS_ERROR", "CONNECT_ERROR",
             "INVALID_RESPONSE", "INVALID_CLASSIFICATION", "EMPTY_RESPONSE", "STREAM_INTERRUPTED",
             "STREAM_ERROR", "INCOMPLETE_ANSWER", "MISSING_CONFIG", "LOCAL_BUSY", "IO_ERROR",
-            "CLIENT_ERROR", "UPSTREAM_HTTP");
+            "CLIENT_ERROR", "UPSTREAM_HTTP", "INVALID_RECOMMENDATION");
 
     private final AiQuestionLogMapper mapper;
     private final ThreadPoolExecutor writer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,

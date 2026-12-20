@@ -16,11 +16,33 @@ class RecommendationSessionTest {
 
     @Test void multipleTurnsKeepOtherRequirements() {
         var next=state.direct("改成适中").state().direct("还有其他的吗").state();
-        assertEquals(new Filter("红茶","适中",FavoriteMode.EXCLUDE_EVER,true,false,"正山小种",
+        assertEquals(new Filter("红茶","适中",FavoriteMode.EXCLUDE_EVER,true,false,null,
                 List.of("金骏眉"),List.of("花香"),2),next.filter());
         assertEquals(List.of(1L,2L),next.seen());
         assertEquals("SIMILAR_EXCLUDE_EVER",next.filter().mode());
     }
+
+    @Test void otherChoicePromptsUseTheExistingFilter() {
+        for (String question : List.of("还有其他选择吗？", "按照刚才的需求，还有其他选择吗？",
+                "按照刚才的需求，还有其他茶叶可以推荐吗？", "除了金骏眉，还有其他符合刚才需求的茶吗？")) {
+            var plan = state.direct(question);
+            assertEquals(RecommendationAction.ALTERNATIVE, plan.result().recommendationAction());
+            assertEquals(new Filter("红茶", "清淡", FavoriteMode.EXCLUDE_EVER, true, false,
+                    null, original.omitted(), original.soft(), 2), plan.state().filter());
+            assertEquals(state.seen(), plan.state().seen());
+            assertNull(State.start(9, List.of()).direct(question));
+        }
+        assertNull(state.direct("除了金骏眉，还有其他符合刚才需求的茶吗？改成绿茶"));
+    }
+    @Test void alternativeReleasesOnlyThePreviousNameAndAcceptsNewExplicitName() {
+        var base = new Result(Scope.IN_SCOPE, Intent.RECOMMEND, "祁门红茶", "换成祁门红茶", 1,
+                FavoriteMode.NONE, RecommendationAction.ALTERNATIVE, null, null);
+        var next = state.resolve(new Change(base, Map.of("include", "祁门红茶"), "换成祁门红茶"));
+        assertEquals("祁门红茶", next.state().filter().name());
+        assertEquals(original.omitted(), next.state().filter().omitted());
+        assertEquals(original.name(), state.direct("改成适中").state().filter().name());
+    }
+
     @Test void probesAreIndependentAndConsentMustBeSpecific() {
         assertTrue(original.diagnose(true,f->false).isEmpty());
         var options=original.diagnose(true,f->true);

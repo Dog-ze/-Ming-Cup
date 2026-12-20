@@ -1,5 +1,5 @@
 <script setup>
-import { ChatDotRound, Document, Food, House, Location, Notebook, Tickets, User } from '@element-plus/icons-vue'
+import { ChatDotRound, DataAnalysis, Document, Food, House, Location, Notebook, Tickets, User } from '@element-plus/icons-vue'
 import { provide, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'

@@ -497,7 +497,9 @@ public class AiChatService {
         var named=teaIds(filter.name());
         if (filter.name()!=null && named.isEmpty())
             return new Outcome(deliverFavoriteText("茶库中没有找到指定茶叶，请确认茶名。",List.of(),out,trace),state);
-        var banned=filter.omitted().stream().flatMap(n->teaIds(n).stream()).distinct().toList();
+        var banned = new java.util.LinkedHashSet<Long>();
+        filter.omitted().forEach(name -> banned.addAll(teaIds(name)));
+        banned.addAll(teaIds(plan.excludedTeaName()));
         Questionnaire questionnaire=questionnaireMapper.selectOne(new LambdaQueryWrapper<Questionnaire>()
                 .eq(Questionnaire::getUserId,userId));
         boolean supports=Boolean.TRUE.equals(request.supportsSources());

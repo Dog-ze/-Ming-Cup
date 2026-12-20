@@ -73,6 +73,14 @@ class AiQuestionLogServiceTest {
     }
 
     @Test
+    void invalidRecommendationRetainsItsOwnErrorCode() {
+        var ticket = logs.start(8L, "recommendation", System.nanoTime());
+        logs.failed(ticket, result, AiQuestionStatus.FAILED, 0, AiFailureLog.Stage.ANSWER,
+                new DeepSeekException("INVALID_RECOMMENDATION", "private-message"));
+        assertThat(updates(1).get(0).getErrorCode()).isEqualTo("INVALID_RECOMMENDATION");
+    }
+
+    @Test
     void httpFailureKeepsStatusAndClassification() {
         var ticket = logs.start(8L, "http", System.nanoTime());
         logs.failed(ticket, result, AiQuestionStatus.FAILED, 1, AiFailureLog.Stage.ANSWER, DeepSeekException.http(503));

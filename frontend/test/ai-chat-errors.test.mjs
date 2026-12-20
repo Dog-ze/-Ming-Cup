@@ -57,6 +57,40 @@ test('正常相邻回复保留待确认选项，并随实际请求发送', () =>
     assert.equal(app.requests.at(-1).data.adjacentRecommendation, true)
   }
 })
+test('调整失败后可重复选择原方案，不能用模糊确认代替重选', () => {
+  const app = mount()
+  const question = '调整推荐：改为适中口味'
+  app.send('推荐茶')
+  app.respond(delta + 'event:done\ndata:' + JSON.stringify({
+    recommendationState: 'recent', followUps: [{ label: '改为适中口味', question }]
+  }) + '\n\n')
+  for (let i = 0; i < 2; i++) {
+    app.send(question)
+    assert.equal(app.requests.at(-1).data.adjacentRecommendation, true)
+    app.respond(error('NETWORK_ERROR'))
+    assert.equal(app.last().followUps[0]?.question, question)
+  }
+  const restored = mount()
+  restored.restore(app.cached())
+  assert.equal(restored.last().followUps[0].question, question)
+  restored.send(question)
+  assert.equal(restored.requests.at(-1).data.adjacentRecommendation, true)
+  restored.respond(error('RECOMMENDATION_EXPIRED'))
+  assert.equal(restored.last().followUps.length, 0)
+  app.send('可以')
+  assert.equal(app.requests.at(-1).data.adjacentRecommendation, false)
+})
+
+test('问茶价格跟随积分账户配置，缺失时隐藏价格', async () => {
+  let account = { chatCost: 17 }
+  const app = mount(false, { getPointAccount: async () => account })
+  await app.loadChatCost()
+  assert.equal(app.chatCost.value, 17)
+  account = {}
+  await app.loadChatCost()
+  assert.equal(app.chatCost.value, null)
+})
+
 test('首轮请求没有相邻推荐', () => {
   const app = mount()
   app.send('推荐茶')
@@ -116,7 +150,7 @@ function mount(h5 = false, overrides = {}, storage = new Map()) {
   let modal
   let unload
   let networkChanged
-  const app = runInNewContext(source + '\n;({ sendQuestion, goPoints, draft, messages, sending, buildHistory, showTeaDetail, closeTeaDetail, fillBrewQuestion, detailTea, fillFollowUp, restoreChatSession, requestExit, resumeAiChatReceipts })', {
+  const app = runInNewContext(source + '\n;({ sendQuestion, goPoints, draft, messages, sending, buildHistory, showTeaDetail, closeTeaDetail, fillBrewQuestion, detailTea, fillFollowUp, restoreChatSession, requestExit, resumeAiChatReceipts, loadChatCost, chatCost })', {
     ref, reactive, nextTick, watch, createSseParser, formatBrewGuideText, AbortController, TextDecoder,
     setTimeout(callback, delay) { return setTimeout(callback, delay).unref() },
     clearTimeout, isAuthExpiredError, normalizeApiCode,
@@ -446,7 +480,7 @@ test('当天恢复聊天时校验追问，支持旧记录并过滤失败和未�
   app.restore([{ id: 1, role: 'assistant' }, { ...base, id: 2, pending: true },
     { ...base, id: 3, errorCode: 'SERVICE_UNAVAILABLE' }, { ...base, id: 4 }])
   assert.deepEqual(Array.from(app.messages.value, message => message.followUps.length), [0, 0, 0, 1])
-  assert.match(page, /<AiFollowUps\s+v-if="index === messages.length - 1[^"]*!sending[^"]*!message.pending[^"]*!message.errorCode/)
+  assert.match(page, /<AiFollowUps\s+v-if="index === messages.length - 1[^"]*!sending[^"]*!message.pending[^"]*message.followUps/)
 })
 
 test('积分不足显示安全提示并提供积分中心入口，下一轮只带成功对话', () => {

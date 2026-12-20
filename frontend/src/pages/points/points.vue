@@ -3,7 +3,7 @@
     <view class="balance-card">
       <text class="label">我的积分</text>
       <text class="balance">{{ balance }}</text>
-      <text class="tip">AI 问茶每次 10 积分。</text>
+      <text v-if="chatCost !== null" class="tip">AI 问茶每次 {{ chatCost }} 积分。</text>
     </view>
     <view class="task-card">
       <view><text class="task-title">每日领取 20 积分</text><text class="task-tip">每天可领取一次</text></view>
@@ -27,13 +27,32 @@ import { onShow } from '@dcloudio/uni-app'
 import { ref } from 'vue'
 import { claimDailyPoints, getPointAccount, getPointTransactions } from '@/api/points.js'
 const balance = ref(0)
+const chatCost = ref(null)
 const claiming = ref(false)
 const dailyClaimed = ref(false)
 const transactions = ref([])
 const page = ref(1)
 const total = ref(0)
 const loadingMore = ref(false)
-async function load() { try { const account = await getPointAccount(); balance.value = account.balance ?? 0; dailyClaimed.value = account.dailyClaimed === true; const transactionPage = await getPointTransactions(1); transactions.value = transactionPage.records ?? []; total.value = transactionPage.total ?? 0; page.value = 1 } catch {} }
+let loadVersion = 0
+async function load() {
+  const version = ++loadVersion
+  chatCost.value = null
+  try {
+    const account = await getPointAccount()
+    if (version !== loadVersion) return
+    balance.value = account.balance ?? 0
+    dailyClaimed.value = account.dailyClaimed === true
+    if (Number.isSafeInteger(account.chatCost) && account.chatCost > 0) chatCost.value = account.chatCost
+    const transactionPage = await getPointTransactions(1)
+    if (version !== loadVersion) return
+    transactions.value = transactionPage.records ?? []
+    total.value = transactionPage.total ?? 0
+    page.value = 1
+  } catch {
+    // 请求层统一提示错误。
+  }
+}
 async function loadMore() { if (loadingMore.value || transactions.value.length >= total.value) return; loadingMore.value = true; try { const transactionPage = await getPointTransactions(page.value + 1); transactions.value.push(...(transactionPage.records ?? [])); page.value += 1 } finally { loadingMore.value = false } }
 async function claim() { if (claiming.value || dailyClaimed.value) return; claiming.value = true; try { balance.value = (await claimDailyPoints()).balance; dailyClaimed.value = true; await load(); uni.showToast({ title: '已领取 20 积分', icon: 'success' }) } catch {} finally { claiming.value = false } }
 onShow(load)

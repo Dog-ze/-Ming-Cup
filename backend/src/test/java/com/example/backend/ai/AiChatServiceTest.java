@@ -1398,6 +1398,31 @@ class AiChatServiceTest {
         return service.stream(7L,request,text::append,System.nanoTime());
     }
 
+    @Test void otherChoicesFollowUpKeepsConditionsAndSkipsPreviouslyRecommendedTea() {
+        var filter = new RecommendationSession.Filter("红茶", "清淡", FavoriteMode.EXCLUDE_EVER,
+                false, true, "金骏眉", List.of(), List.of("花香"), 1);
+        var state = RecommendationSession.State.start(7, List.of(3L)).update(filter, List.of(), List.of());
+        var tea = cardTea(4L, "祁门红茶");
+        tea.setCategory("红茶");
+        tea.setSuitableStrength("清淡");
+        when(teaMapper.findEnabledByNameFragment("金骏眉")).thenReturn(List.of(cardTea(5L, "金骏眉")));
+        when(teaMapper.selectAiContinuationTea(eq(7L), eq("EXCLUDE_EVER"), eq(List.of(5L, 3L)), any(),
+                eq("红茶"), eq("清淡"), anyBoolean(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenReturn(List.of(tea));
+        publishAnswer(selection("4"));
+
+        var response = adjustment("除了金骏眉，还有其他符合刚才需求的茶吗？",
+                RecommendationSession.encode(mapper, "test-key", state), new StringBuilder());
+
+        assertThat(response.recommendCards()).extracting("teaId").containsExactly(4L);
+        verifyNoInteractions(classifier);
+        verify(deepSeekClient).stream(anyString(), contains("花香"), anyInt(), any());
+        var updated = RecommendationSession.read(mapper, "test-key", 7, response.recommendationState(), List.of());
+        assertThat(updated.filter().name()).isNull();
+        assertThat(updated.filter().soft()).containsExactly("花香");
+        assertThat(updated.seen()).containsExactly(3L, 4L);
+    }
+
     @Test void noMatchDoesNotInventTeaOrSuggestImpossibleOptions() {
         var filter=new RecommendationSession.Filter("红茶","清淡",FavoriteMode.EXCLUDE_EVER,false,false,
                 null,List.of(),List.of("花香"),1);

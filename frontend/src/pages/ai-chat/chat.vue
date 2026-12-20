@@ -4,7 +4,7 @@
       <text class="eyebrow">一盏茗 · 智能问茶</text>
       <text class="page-title">说说此刻的状态，我来为你选茶</text>
       <text class="page-note">建议会结合当地天气、你的饮茶偏好和茶叶库生成。</text>
-      <text class="point-note">每次问茶消耗 10 积分</text>
+      <text v-if="chatCost !== null" class="point-note">每次问茶消耗 {{ chatCost }} 积分</text>
     </view>
 
     <scroll-view class="message-list" :scroll-y="messages.length > 1" :scroll-into-view="scrollTarget">
@@ -42,7 +42,7 @@
             :sources="message.sources"
           />
           <AiFollowUps
-            v-if="index === messages.length - 1 && message.role === 'assistant' && !sending && !message.pending && !message.errorCode && message.followUps?.length"
+            v-if="index === messages.length - 1 && message.role === 'assistant' && !sending && !message.pending && message.followUps?.length"
             :items="message.followUps"
             :disabled="sending"
             @select="fillFollowUp"
@@ -75,6 +75,7 @@ import { nextTick, reactive, ref, provide, watch } from 'vue'
 import { onBackPress, onLoad, onUnload, onShow, onHide } from '@dcloudio/uni-app'
 import { BREW_TIMER_KEY, useBrewTimer } from './useBrewTimer.js'
 import { streamAiChat } from '@/api/ai-chat.js'
+import { getPointAccount } from '@/api/points.js'
 import { useLocationStore } from '@/store/location.js'
 import { useUserStore } from '@/store/user.js'
 import { formatBrewGuideText } from '@/utils/ai-text.mjs'
@@ -97,6 +98,22 @@ const userStore = useUserStore()
 const brewTimer = useBrewTimer()
 provide(BREW_TIMER_KEY, brewTimer)
 const draft = ref('')
+const chatCost = ref(null)
+let priceRequest = 0
+
+async function loadChatCost() {
+  const requestId = ++priceRequest
+  chatCost.value = null
+  if (!userStore.isLoggedIn) return
+  try {
+    const account = await getPointAccount()
+    if (requestId === priceRequest && Number.isSafeInteger(account.chatCost) && account.chatCost > 0) {
+      chatCost.value = account.chatCost
+    }
+  } catch {
+    // 账户接口不可用时不展示未经确认的价格。
+  }
+}
 const sending = ref(false)
 const scrollTarget = ref('')
 const detailTea = ref(null)
@@ -141,11 +158,13 @@ onLoad(() => {
 onShow(() => {
   brewTimer.show()
   loadFavoriteStatus()
+  loadChatCost()
   loadFeedbackStatus()
   if (conversationDate !== new Date().toDateString()) expireChatAtMidnight()
 })
 
 watch(authSessionVersion, () => {
+  loadChatCost()
   // 账号切换时，不能继续发送旧账号的对话和推荐卡片。
   conversationEpoch++
   activeRequest?.abort()
@@ -238,6 +257,12 @@ function buildPreviousRecommendedTeaIds() {
   return Array.from(ids).slice(-24)
 }
 
+// 失败后只保留刚才实际选择过的那组按钮，不能用“可以”确认旧方案。
+function retryOptions(previous, question) {
+  const options = (previous?.followUps || []).filter(item => item.question.startsWith('调整推荐：'))
+  return options.some(item => item.question === question) ? options : []
+}
+
 function sendQuestion() {
   const question = draft.value.trim()
   if (!question || sending.value || pendingFeedbackId.value !== null) return
@@ -253,7 +278,9 @@ function sendQuestion() {
   const previousAnswer = messages.value.slice().reverse()
     .find(m => m.role === 'assistant' && !m.pending && !m.errorCode)
   const recommendationState = previousAnswer?.recommendationState
-  const adjacentRecommendation = !!recommendationState && previousAnswer === messages.value[messages.value.length - 1]
+  const lastMessage = messages.value[messages.value.length - 1]
+  const options = retryOptions(lastMessage, question)
+  const adjacentRecommendation = !!recommendationState && (previousAnswer === lastMessage || options.length > 0)
   const sendVersion = authSessionVersion.value
   const sendEpoch = conversationEpoch
   const userMessage = { id: nextMessageId++, role: 'user', content: question }
@@ -338,9 +365,10 @@ function sendQuestion() {
       assistantMessage.brewCard = null
       assistantMessage.recommendCards = []
       assistantMessage.recommendationState = null
-      assistantMessage.followUps = []
+      assistantMessage.followUps = recommendationState ? options : []
       assistantMessage.sources = []
       if (code === 'RECOMMENDATION_EXPIRED' || code === 'RECOMMENDATION_LIMIT') {
+        assistantMessage.followUps = []
         // 仅清除失效的推荐凭证及其按钮，保留文字、卡片和其他追问。
         for (const row of messages.value) {
           if (row.role !== 'assistant') continue
@@ -385,18 +413,23 @@ function restoreChatSession() {
   const savedMessages = readAiChatSession()
   if (!savedMessages.length) return
 
-  messages.value = savedMessages.map(savedMessage => {
+  const restored = []
+  for (const savedMessage of savedMessages) {
     const message = interruptPendingAnswer(savedMessage)
     const canShowCards = message.role === 'assistant' && !message.errorCode && !message.pending
-    return {
+    const question = restored[restored.length - 1]
+    const canRetry = message.role === 'assistant' && message.errorCode && question?.role === 'user'
+    const options = canRetry ? retryOptions(restored[restored.length - 2], question.content) : []
+    restored.push({
       ...message,
       brewCard: canShowCards ? normalizeBrewCard(message.brewCard) : null,
       recommendCards: canShowCards ? normalizeRecommendCards(message.recommendCards) : [],
       recommendationState: canShowCards ? message.recommendationState || null : null,
-      followUps: canShowCards ? normalizeFollowUps(message.followUps) : [],
+      followUps: canShowCards ? normalizeFollowUps(message.followUps) : options,
       sources: canShowCards ? normalizeAnswerSources(message.sources) : []
-    }
-  })
+    })
+  }
+  messages.value = restored
   nextMessageId = savedMessages.reduce((maxId, message) => Math.max(maxId, Number(message.id) || 0), 0) + 1
   scrollTo(savedMessages[savedMessages.length - 1].id)
 }
