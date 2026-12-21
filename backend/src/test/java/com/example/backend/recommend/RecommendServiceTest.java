@@ -27,6 +27,27 @@ import static org.mockito.Mockito.when;
 class RecommendServiceTest {
 
     @Test
+    void explainsDifferentTeasUnderTheSameWeatherUsingCatalogData() {
+        WeatherService weather = mock(WeatherService.class);
+        TeaMapper teas = mock(TeaMapper.class);
+        when(weather.getWeather(any(), any(), any())).thenReturn(weather());
+        useRealWeatherRule(weather);
+        Tea first = tea(1L, "铁观音", "青茶", null);
+        first.setFlavorTags("[\"花香\",\"清香\",\"清香\"]");
+        first.setBrewTemp(95);
+        first.setBrewTime(30);
+        Tea second = tea(2L, "白牡丹", "白茶", null);
+        second.setFlavorTags("invalid");
+        second.setBrewTemp(90);
+        when(teas.selectTopRankedEnabledTea(any(), any(), any(), any(), any(), anyBoolean()))
+                .thenReturn(List.of(first, second));
+        var rows = new RecommendService(weather, teas, mock(QuestionnaireMapper.class), new ObjectMapper())
+                .recommend("泉州市", null, null).recommendations();
+        assertThat(rows.get(0).reason()).contains("花香、清香", "95℃", "30秒", "青茶").doesNotContain("清香、清香");
+        assertThat(rows.get(1).reason()).contains("90℃", "白茶").doesNotContain("invalid", "花香");
+    }
+
+    @Test
     void returnsTheTeaImageStoredInTheDatabase() {
         WeatherService weatherService = mock(WeatherService.class);
         TeaMapper teaMapper = mock(TeaMapper.class);

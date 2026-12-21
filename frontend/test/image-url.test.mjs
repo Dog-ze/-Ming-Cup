@@ -79,13 +79,11 @@ test('写回数据库前会剥掉域名，只保留相对地址', () => {
   assert.equal(toStoredImageUrl(''), '')
 })
 
-test('生产/发行构建的后端地址回退不能是 127.0.0.1 或 localhost', async () => {
+test('H5 未配置后端地址时使用同源 API 和图片代理', async () => {
   const envSource = await read('src/config/env.js')
-
-  // .env.development 只在开发模式生效；发行构建会走这里的回退值。
-  // 手机上的 127.0.0.1 指手机自己，回退成它会让接口和图片全部访问不到。
-  const fallback = /VITE_API_BASE_URL\s*\|\|\s*'([^']+)'/.exec(envSource)
-  assert.ok(fallback, 'env.js 必须提供 VITE_API_BASE_URL 的回退地址')
-  assert.doesNotMatch(fallback[1], /(?:localhost|127\.0\.0\.1)/)
-  assert.match(fallback[1], /^https?:\/\/\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$/)
+  const viteConfig = await read('vite.config.js')
+  assert.match(envSource, /VITE_API_BASE_URL\s*\|\|\s*''/)
+  assert.match(viteConfig, /'\/api': backend, '\/uploads': backend/)
+  assert.match(viteConfig, /server: \{ proxy \}/)
+  assert.match(viteConfig, /preview: \{ proxy \}/)
 })

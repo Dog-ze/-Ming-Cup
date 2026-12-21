@@ -19,7 +19,7 @@ class AdminAiServiceTest {
     private final AdminAiService service = new AdminAiService(mapper, java.time.Clock.systemUTC());
     private final LocalDate day = LocalDate.of(2026, 12, 13);
     private final AdminAiLogVO row = new AdminAiLogVO(1L, 8L, "chat-001", "IN_SCOPE", "BREW_GUIDE",
-            "西湖龙井", "SUCCESS", 1, 2300L, null, null, day.atStartOfDay(), day.atTime(0, 0, 3));
+            "西湖龙井", "SUCCESS", 1, 2300L, null, null, day.atStartOfDay(), day.atTime(0, 0, 3), "CLASSIFY", "EMPTY_RESPONSE", 100L, 500);
 
     private AdminAiLogQuery query(Long page, Long size) {
         return new AdminAiLogQuery(page, size, null, null, null, null, null, null, null, null);

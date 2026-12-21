@@ -30,6 +30,7 @@ async function showWeather(reading, getWeather) {
     watch: () => {},
     onLoad: () => {},
     onShow: () => {},
+    onHide: () => {},
     onPullDownRefresh: () => {},
     useLocationStore: () => ({}),
     useUserStore: () => ({}),
@@ -40,6 +41,37 @@ async function showWeather(reading, getWeather) {
   if (getWeather) await loadWeather()
   return renderToString(Vue.createSSRApp({ setup: () => bindings, render }))
 }
+
+function mountLocation(getCurrentLocation) {
+  let dialog
+  const location = { revision: 1, city: '泉州市', setLocation(value) { this.city = value.city } }
+  const app = runInNewContext(script + '\n;({ useCurrentLocation, chooseCity, cityPickerVisible, locating })', {
+    getCurrentLocation, setTimeout, clearTimeout, getLocationErrorMessage: () => '定位失败',
+    ref: Vue.ref, computed: Vue.computed, watch() {}, onLoad() {}, onShow() {}, onHide() {}, onPullDownRefresh() {},
+    useLocationStore: () => location, useUserStore: () => ({}), authSessionVersion: Vue.ref(0),
+    useTeaFavorite: () => ({}), uni: { showModal(options) { dialog = options } }
+  })
+  return { ...app, location, confirm: () => dialog.success({ confirm: true }) }
+}
+
+test('定位失败时保留原城市，确认后打开城市选择器', async () => {
+  const app = mountLocation(async () => { throw new Error('permission denied') })
+  await app.useCurrentLocation()
+  assert.equal(app.locating.value, false)
+  assert.equal(app.location.city, '泉州市')
+  app.confirm()
+  assert.equal(app.cityPickerVisible.value, true)
+})
+
+test('手动选择城市后忽略迟到的定位结果', async () => {
+  let resolve
+  const app = mountLocation(() => new Promise(done => { resolve = done }))
+  const pending = app.useCurrentLocation()
+  app.chooseCity()
+  resolve({ city: '北京市' })
+  await pending
+  assert.equal(app.location.city, '泉州市')
+})
 
 test('默认天气清楚标示数据来源并且没有更新时间', async () => {
   const html = await showWeather({

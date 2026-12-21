@@ -71,7 +71,14 @@ public class AiChatRetry {
         return new DeepSeekException("STREAM_INTERRUPTED", "AI 回答中断，请稍后重试。");
     }
 
+    record RetryInfo(Stage stage, String reason, long elapsedMs, int delayMs) {}
+
     final class Session {
+        private Consumer<RetryInfo> retryListener = ignored -> {};
+
+        void onRetry(Consumer<RetryInfo> listener) {
+            retryListener = listener;
+        }
         private final String requestId;
         private final long deadline;
         private final int delayMs;
@@ -122,11 +129,12 @@ public class AiChatRetry {
 
         private <T> T execute(Stage stage, Function<Consumer<String>, T> call, Consumer<String> onDelta,
                               boolean selection) {
+            RetryInfo previousFailure = null;
             for (int attempt = 1; ; attempt++) {
                 checkDeadline();
                 long start = System.nanoTime();
                 try {
-                    T result = executeOnce(call, onDelta, attempt > 1);
+                    T result = executeOnce(call, onDelta, previousFailure);
                     if (attempt > 1) {
                         LOG.info("AI_RETRY_SUCCESS requestId={} stage={} attempt={} elapsedMs={}",
                                 requestId, stage, attempt, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
@@ -135,13 +143,15 @@ public class AiChatRetry {
                 } catch (DeepSeekException failure) {
                     long now = System.nanoTime();
                     long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - now);
-                    boolean truncated = selection && "INCOMPLETE_ANSWER".equals(failure.reason)
+                    boolean truncated = (selection || stage == Stage.CLASSIFY) && "INCOMPLETE_ANSWER".equals(failure.reason)
                             && "length".equals(failure.finishReason);
                     if (!retryAvailable || outputStarted || !(truncated || retryable(failure, stage))
                             || remainingMs <= delayMs + 1000L || Thread.currentThread().isInterrupted()) {
                         throw failure;
                     }
                     retryAvailable = false;
+                    String reason = truncated ? "OUTPUT_TOKEN_LIMIT" : AiQuestionLogService.errorCode(failure);
+                    previousFailure = new RetryInfo(stage, reason, TimeUnit.NANOSECONDS.toMillis(now - start), delayMs);
                     LOG.warn("AI_RETRY requestId={} stage={} reason={} type={} httpStatus={} attempt={} nextAttempt={} " +
                                     "delayMs={} elapsedMs={} remainingMs={}", requestId, stage, failure.reason,
                             failure.errorType, failure.httpStatus, attempt, attempt + 1, delayMs,
@@ -156,12 +166,15 @@ public class AiChatRetry {
         }
 
         /** 只有调用方能发送 SSE。每次尝试独立缓冲，取消后迟到的内容不会写入当前回答。 */
-        private <T> T executeOnce(Function<Consumer<String>, T> call, Consumer<String> onDelta, boolean retryAttempt) {
+        private <T> T executeOnce(Function<Consumer<String>, T> call, Consumer<String> onDelta, RetryInfo previousFailure) {
             BlockingQueue<String> chunks = new ArrayBlockingQueue<>(32);
             FutureTask<T> task = new FutureTask<>(() -> {
                 checkDeadline();
                 // 被拒绝、排队时取消或等待期间超时的重试不计入实际调用次数。
-                if (retryAttempt) retryCount.incrementAndGet();
+                if (previousFailure != null) {
+                    retryCount.incrementAndGet();
+                    retryListener.accept(previousFailure);
+                }
                 return call.apply(content -> publish(chunks, content));
             }) {
                 @Override protected void done() {

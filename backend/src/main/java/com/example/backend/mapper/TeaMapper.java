@@ -10,6 +10,13 @@ import java.util.List;
 
 @Mapper
 public interface TeaMapper extends BaseMapper<Tea> {
+    @Select("""
+            SELECT DISTINCT t.id FROM tea_record r
+            JOIN tea t ON t.name = TRIM(r.tea_name) AND t.category = r.category
+            WHERE r.user_id = #{userId} AND t.enabled = 1
+            """)
+    List<Long> findRecordedTeaIds(@Param("userId") Long userId);
+
     @Select("SELECT * FROM tea WHERE enabled = 1 AND LOCATE(#{name}, name) > 0 ORDER BY id")
     List<Tea> findEnabledByNameFragment(@Param("name") String name);
 

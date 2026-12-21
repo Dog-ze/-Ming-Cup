@@ -150,7 +150,7 @@ function mount(h5 = false, overrides = {}, storage = new Map()) {
   let modal
   let unload
   let networkChanged
-  const app = runInNewContext(source + '\n;({ sendQuestion, goPoints, draft, messages, sending, buildHistory, showTeaDetail, closeTeaDetail, fillBrewQuestion, detailTea, fillFollowUp, restoreChatSession, requestExit, resumeAiChatReceipts, loadChatCost, chatCost })', {
+  const app = runInNewContext(source + '\n;({ sendQuestion, stopWaiting, slowReply, goPoints, draft, messages, sending, buildHistory, showTeaDetail, closeTeaDetail, fillBrewQuestion, detailTea, fillFollowUp, restoreChatSession, requestExit, resumeAiChatReceipts, loadChatCost, chatCost })', {
     ref, reactive, nextTick, watch, createSseParser, formatBrewGuideText, AbortController, TextDecoder,
     setTimeout(callback, delay) { return setTimeout(callback, delay).unref() },
     clearTimeout, isAuthExpiredError, normalizeApiCode,
@@ -280,6 +280,7 @@ test('服务端尚未写完 done 时按退避定时补发', async () => {
   let retry
   const app = mount(false, {
     setTimeout(callback, delay) {
+      if (delay === 8000) return 'slow-reply'
       assert.equal(delay, 2_000)
       retry = callback
       return 1
@@ -731,14 +732,59 @@ test('App 请求超时可以重试', () => {
   assert.equal(app.last().content,'铁观音')
 })
 
-test('H5 客户端 90 秒总超时终止读取，迟到中止不覆盖提示并允许重试', async () => {
+test('游客问茶登录后保留草稿，不自动发送，切换账号清空', () => {
+  const app = mount()
+  app.token.value = ''
+  app.version.value++
+  app.send('今天喝什么茶？')
+  assert.match(decodeURIComponent(app.routes.at(-1)), /redirect=\/pages\/ai-chat\/chat/)
+  app.token.value = mockToken
+  app.version.value++
+  assert.equal(app.draft.value, '今天喝什么茶？')
+  assert.equal(app.requests.length, 0)
+  app.version.value++
+  assert.equal(app.draft.value, '')
+})
+
+test('问茶登录优先返回原页，直接打开登录则重定向，首页仍使用 switchTab', async () => {
+  const login = (await read('../src/pages/login/login.vue')).split('<script setup>')[1].split('</script>')[0]
+  const calls = []
+  const pages = [{ route: 'pages/ai-chat/chat' }, { route: 'pages/login/login' }]
+  const app = runInNewContext(login.replace(/^import .*$/gm, '') + '\n;({ redirect, returnAfterLogin })', {
+    ref, reactive, computed: () => {}, onLoad() {}, useUserStore: () => ({}), getCurrentPages: () => pages,
+    uni: { navigateBack: () => calls.push('back'), redirectTo: o => calls.push(o.url), switchTab: o => calls.push('tab' + o.url) }
+  })
+  app.redirect.value = '/pages/ai-chat/chat'
+  app.returnAfterLogin()
+  pages.shift()
+  app.returnAfterLogin()
+  app.redirect.value = '/pages/home/home'
+  app.returnAfterLogin()
+  assert.deepEqual(calls, ['back', '/pages/ai-chat/chat', 'tab/pages/home/home'])
+})
+
+test('等待较久时提示，手动停止后恢复问题且忽略迟到的回答', () => {
+  let slow
+  const app = mount(false, { setTimeout(fn, ms) { if (ms === 8000) slow = fn } })
+  app.send('想喝红茶')
+  slow()
+  assert.equal(app.slowReply.value, true)
+  app.stopWaiting()
+  app.respond(delta + done)
+  assert.equal(app.last().errorCode, 'WAIT_CANCELLED')
+  assert.equal(app.draft.value, '想喝红茶')
+  assert.equal(app.sending.value, false)
+  assert.equal(app.slowReply.value, false)
+})
+
+test('H5 客户端 65 秒总超时终止读取，迟到中止不覆盖提示并允许重试', async () => {
   let fireTimeout
   let timeoutMs
   let aborted = false
   let attempt = 0
   const app=mount(true,{
     setTimeout(callback,ms) {
-      if(ms===90_000){fireTimeout=callback;timeoutMs=ms;return 'stream-timeout'}
+      if(ms===65_000){fireTimeout=callback;timeoutMs=ms;return 'stream-timeout'}
       return setTimeout(callback,ms)
     },
     clearTimeout(id){if(id!=='stream-timeout')clearTimeout(id)},
@@ -754,7 +800,7 @@ test('H5 客户端 90 秒总超时终止读取，迟到中止不覆盖提示并�
   })
   app.send('A')
   await tick()
-  assert.equal(timeoutMs,90_000)
+  assert.equal(timeoutMs,65_000)
   assert.equal(app.sending.value,true)
   fireTimeout()
   await tick()

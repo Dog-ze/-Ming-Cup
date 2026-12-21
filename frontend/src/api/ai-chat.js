@@ -13,9 +13,10 @@ const messages = {
   CONNECT_TIMEOUT: 'AI 服务连接超时，请稍后重试。',
   READ_TIMEOUT: 'AI 回答等待超时，请重新提问。',
   STREAM_INTERRUPTED: '回答意外中断，请重新提问。',
+  WAIT_CANCELLED: '已停止等待，问题已放回输入框。再次发送前请先核对积分。',
   SSE_PARSE_ERROR: 'AI 回答数据格式异常，请重新提问。',
   CALLBACK_ERROR: 'AI 回答展示失败，请重新提问。',
-  INVALID_CLASSIFICATION: '暂时无法理解你的问题，请换一种说法。',
+  INVALID_CLASSIFICATION: 'AI 暂时没能完成问题分类，请稍后重试。',
   REFUND_FAILED: '积分退还异常，请联系管理员。',
   REFUND_PENDING: '本次回答未能完成，积分退款正在自动处理中，请稍后核对。',
   RECOMMENDATION_EXPIRED: '推荐会话已失效，聊天记录已保留，请重新说明推荐条件。',
@@ -60,7 +61,8 @@ function authErrorCode(rawCode, status) {
   return null
 }
 
-const STREAM_TIMEOUT_MS = 90_000
+// 后端默认总时限为 50 秒，另留时间给网络传输和收尾。
+const STREAM_TIMEOUT_MS = 65_000
 const RECEIPT_STORAGE_PREFIX = 'ai_chat_receipt:'
 const RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000
 const RECEIPT_RETRY_DELAYS = [2_000, 5_000, 15_000, 30_000, 60_000]
@@ -259,8 +261,8 @@ export function streamAiChat(data, callbacks) {
     handlers.onError('NETWORK_ERROR')
   }
 
-  return { abort() {
-    if (handlers.isActive()) handlers.onError('STREAM_INTERRUPTED')
+  return { abort(byUser = false) {
+    if (handlers.isActive()) handlers.onError(byUser ? 'WAIT_CANCELLED' : 'STREAM_INTERRUPTED')
     bestEffort(() => task?.abort())
   } }
 }

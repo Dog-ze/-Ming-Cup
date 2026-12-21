@@ -11,7 +11,7 @@ enum AiChatError {
     CONNECT_TIMEOUT("AI 服务连接超时，请稍后重试。"),
     READ_TIMEOUT("AI 回答等待超时，请重新提问。"),
     STREAM_INTERRUPTED("回答意外中断，请重新提问。"),
-    INVALID_CLASSIFICATION("暂时无法理解你的问题，请换一种说法。"),
+    INVALID_CLASSIFICATION("AI 暂时没能完成问题分类，请稍后重试。"),
     REFUND_FAILED("积分退还异常，请联系管理员。"),
     REFUND_PENDING("本次回答未能完成，积分退款正在自动处理中，请稍后核对。"),
     RECOMMENDATION_EXPIRED("推荐会话已失效，请重新说明推荐条件。"),

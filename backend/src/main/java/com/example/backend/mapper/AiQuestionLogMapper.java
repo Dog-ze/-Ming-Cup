@@ -5,6 +5,7 @@ import com.example.backend.entity.AiQuestionLog;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Update;
 
 @Mapper
@@ -15,6 +16,15 @@ public interface AiQuestionLogMapper extends BaseMapper<AiQuestionLog> {
             """)
     @Options(useGeneratedKeys = true, keyProperty = "id", timeout = 2)
     int createLog(AiQuestionLog log);
+
+    @Update("""
+            UPDATE ai_question_log SET retry_count = 1, retry_stage = #{stage}, retry_reason = #{reason},
+                retry_elapsed_ms = #{elapsed}, retry_delay_ms = #{delay}
+            WHERE id = #{id} AND status = 'PROCESSING' AND retry_reason IS NULL
+            """)
+    @Options(timeout = 2)
+    int recordRetry(@Param("id") Long id, @Param("stage") String stage, @Param("reason") String reason,
+                    @Param("elapsed") long elapsed, @Param("delay") int delay);
 
     /** 最终更新同时补齐分类字段，且不允许覆盖已经结束的记录。 */
     @Update("""

@@ -17,14 +17,30 @@ import static com.example.backend.ai.TeaQuestionClassifier.*;
 
 final class RecommendationSession {
     static final Set<String> KEYS = Set.of("category","strength","favorite","count","include","exclude",
-            "clearName","clearExclusions","soft","removeSoft","clearSoft","similar","clearSimilar","repeat","noRepeat");
+            "clearName","clearExclusions","soft","removeSoft","clearSoft","similar","clearSimilar","repeat","noRepeat","untried");
     static final int INVALID_STATE = 40071;
     static final int STATE_LIMIT = 40072;
+    private static final Pattern UNTRIED = Pattern.compile(
+            "(?:请)?(?:帮我|给我|为我)?推荐(?:给我)?(一些|几款|几种|一款|一种)?"
+                    + "(?:我)?(?:以前|之前|从来)?(?:还)?(?:没|没有|未)(?:尝试|尝|喝|品尝)过的茶(?:叶)?[？?]?");
+    private static final String FAVORITE_HISTORY = "收藏(?:过)?";
+    private static final String TASTING_HISTORY = "(?:品茶)?记录(?:过)?";
+    private static final String HISTORY_JOIN = "(?:或者?|和|及|、|(?:也|且|并且)(?:没有?|未))";
+    private static final Pattern NO_FAVORITES_OR_RECORDS = Pattern.compile(
+            "(?:还有没有|有没有|(?:请)?(?:帮我|给我|为我)?推荐(?:给我)?)(一些|几款|几种|一款|一种)?"
+                    + "(?:我)?(?:以前|之前|从来)?(?:还|既|都)?(?:没有?|未)"
+                    + "(?:" + FAVORITE_HISTORY + HISTORY_JOIN + TASTING_HISTORY
+                    + "|" + TASTING_HISTORY + HISTORY_JOIN + FAVORITE_HISTORY + ")"
+                    + "(?:的(?:茶(?:叶)?)?|茶(?:叶)?)(?:吗|呢)?[？?]?");
     private static final Pattern OTHER_CHOICES = Pattern.compile(
             "(?:还有其他的吗|还有别的吗|换一款|再推荐一款|还有其他选择吗"
                     + "|按照刚才的需求[，,]还有其他(?:选择吗|茶叶可以推荐吗)"
                     + "|除了([^，,。！？!?\\r\\n]{1,64})[，,]还有其他符合刚才需求的茶吗)[？?]?");
-    record Change(Result base, Map<String,String> delta, String question) {}
+    record Change(Result base, Map<String,String> delta, String question, List<String> unresolved) {
+        Change(Result base, Map<String,String> delta, String question) {
+            this(base, delta, question, List.of());
+        }
+    }
 
     static boolean asking(String raw) {
         String q = raw.strip();
@@ -50,13 +66,21 @@ final class RecommendationSession {
                 || text.replaceFirst("^(?:想要|带有|喜欢|偏好|要|带)", "").strip().equals(requested));
     }
     record Filter(String category, String strength, FavoriteMode favorite, boolean similar, boolean repeat,
-                  String name, List<String> omitted, List<String> soft, int count) {
+                  String name, List<String> omitted, List<String> soft, int count, Boolean untried) {
+        Filter(String category, String strength, FavoriteMode favorite, boolean similar, boolean repeat,
+               String name, List<String> omitted, List<String> soft, int count) {
+            this(category, strength, favorite, similar, repeat, name, omitted, soft, count, false);
+        }
+        Filter {
+            // 旧推荐快照没有 untried 字段。
+            untried = Boolean.TRUE.equals(untried);
+        }
         static Filter empty() { return new Filter(null,null,FavoriteMode.NONE,false,false,null,List.of(),List.of(),1); }
         String mode() { return (similar ? "SIMILAR_" : "") + favorite.name(); }
 
         Filter withoutName() {
             if (name == null) return this;
-            return new Filter(category, strength, favorite, similar, repeat, null, omitted, soft, count);
+            return new Filter(category, strength, favorite, similar, repeat, null, omitted, soft, count, untried);
         }
 
         Filter merge(Change change) {
@@ -85,14 +109,14 @@ final class RecommendationSession {
                     d.containsKey("strength") ? b.requiredStrength() : strength, fav,
                     !d.containsKey("clearSimilar") && (similar || like),
                     !d.containsKey("noRepeat") && (allow || repeat), chosen, List.copyOf(names),
-                    List.copyOf(other), d.containsKey("count") ? b.recommendCount() : count);
+                    List.copyOf(other), d.containsKey("count") ? b.recommendCount() : count, untried || d.containsKey("untried"));
         }
 
         Filter adjust(Option o) {
             return new Filter(o.key.equals("category") ? o.value : category,
                     o.key.equals("strength") ? o.value : strength,
                     o.key.equals("favorite") ? FavoriteMode.NONE : favorite, similar,
-                    o.key.equals("repeat") || repeat, name, omitted, soft, count);
+                    o.key.equals("repeat") || repeat, name, omitted, soft, count, untried);
         }
 
         List<Option> diagnose(boolean seen, Predicate<Filter> exists) {
@@ -142,6 +166,24 @@ final class RecommendationSession {
 
         Plan direct(String raw) {
             String q = raw.strip().replaceAll("[。！!]+$","");
+            var current = filter == null ? Filter.empty() : filter;
+            Integer personalizedCount = personalizedRecommendationCount(q, current.count);
+            if (personalizedCount != null) {
+                var next = new Filter(current.category, current.strength, current.favorite, current.similar,
+                        current.repeat, current.name, current.omitted, current.soft, personalizedCount, current.untried);
+                return plan(next, filter == null ? RecommendationAction.NEW : RecommendationAction.REFINE);
+            }
+            var combinedExclusion = NO_FAVORITES_OR_RECORDS.matcher(q);
+            boolean excludeFavorites = combinedExclusion.matches();
+            var untried = excludeFavorites ? combinedExclusion : UNTRIED.matcher(q);
+            if (excludeFavorites || untried.matches()) {
+                String amount = untried.group(1);
+                int count = amount == null ? current.count : ("一款".equals(amount) || "一种".equals(amount) ? 1 : 3);
+                var favorite = excludeFavorites ? FavoriteMode.EXCLUDE_EVER : current.favorite;
+                var next = new Filter(current.category, current.strength, favorite, current.similar,
+                        false, null, current.omitted, current.soft, count, true);
+                return plan(next, filter == null ? RecommendationAction.NEW : RecommendationAction.ALTERNATIVE);
+            }
             var otherChoices = OTHER_CHOICES.matcher(q);
             if (filter != null && otherChoices.matches()) {
                 var next = plan(filter.withoutName(), RecommendationAction.ALTERNATIVE);
@@ -156,7 +198,7 @@ final class RecommendationSession {
             if (filter!=null) {
                 if (q.matches("(?:不允许|禁止|不要|不可以)重复推荐"))
                     return plan(new Filter(filter.category,filter.strength,filter.favorite,filter.similar,false,
-                            filter.name,filter.omitted,filter.soft,filter.count),RecommendationAction.REFINE);
+                            filter.name,filter.omitted,filter.soft,filter.count,filter.untried),RecommendationAction.REFINE);
             }
             if (filter==null) return q.startsWith("调整推荐：") ? new Plan(this,null,true) : null;
             boolean yes = q.matches("可以|好|好的|行|同意|可以的|好啊|确认");
@@ -180,14 +222,19 @@ final class RecommendationSession {
             Result b=c.base();
             if (b.intent()!=Intent.RECOMMEND) return new Plan(withoutOptions(),b,false);
             var action=b.recommendationAction();
+            if (!c.unresolved().isEmpty()) {
+                // Keep confirmed additions for the answer to the clarification, but don't reset an active filter.
+                Filter confirmed = filter == null ? Filter.empty() : filter;
+                State next = c.delta().isEmpty() ? this : update(confirmed.merge(c), List.of(), List.of());
+                return new Plan(next, null, true, List.of(), null, "请确认一下" + String.join("、", c.unresolved()) + "条件。");
+            }
             if (filter==null && action!=RecommendationAction.NEW && !reset(c.question())) return new Plan(this,null,true);
             boolean fresh = filter==null || reset(c.question());
             if (fresh && filter!=null) action=RecommendationAction.NEW;
             if (!fresh && action==RecommendationAction.NEW) action=RecommendationAction.REFINE;
-            if (!fresh && c.delta().isEmpty() && action!=RecommendationAction.ALTERNATIVE)
-                return new Plan(this,null,true);
             Filter initial = fresh ? Filter.empty() : filter;
-            if (fresh && b.favoriteMode()==FavoriteMode.SIMILAR_NEW)
+            if (fresh && (b.favoriteMode()==FavoriteMode.SIMILAR_NEW
+                    || c.delta().containsKey("similar") && !c.delta().containsKey("favorite")))
                 initial = new Filter(null,null,FavoriteMode.EXCLUDE_CURRENT,false,false,null,List.of(),List.of(),1);
             if (!fresh && !options.isEmpty() && c.delta().keySet().stream()
                     .filter(k->Set.of("category","strength","favorite","repeat").contains(k)).count()>1)
@@ -205,10 +252,13 @@ final class RecommendationSession {
             return new Plan(state, b, false, action == RecommendationAction.ALTERNATIVE && next.repeat() ? seen : List.of());
         }
     }
-    record Plan(State state, Result result, boolean clarify, List<Long> rejected, String excludedTeaName) {
+    record Plan(State state, Result result, boolean clarify, List<Long> rejected, String excludedTeaName, String clarification) {
         Plan(State state,Result result,boolean clarify) { this(state,result,clarify,List.of()); }
         Plan(State state, Result result, boolean clarify, List<Long> rejected) {
             this(state, result, clarify, rejected, null);
+        }
+        Plan(State state, Result result, boolean clarify, List<Long> rejected, String excludedTeaName) {
+            this(state, result, clarify, rejected, excludedTeaName, null);
         }
         Result classification() {
             return clarify ? new Result(Scope.UNCLEAR,null,null,null) : result;

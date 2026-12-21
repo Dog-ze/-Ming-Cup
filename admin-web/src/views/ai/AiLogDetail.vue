@@ -57,6 +57,15 @@ async function copyId() {
           <el-descriptions-item label="识别茶名">{{ display(detail.teaName) }}</el-descriptions-item>
           <el-descriptions-item label="重试次数">{{ display(detail.retryCount) }}</el-descriptions-item>
         </el-descriptions>
+        <el-descriptions v-if="detail.retryCount > 0" title="自动重试" :column="1" label-width="106px" border>
+          <el-descriptions-item label="重试阶段">{{ label(stages, detail.retryStage) }}</el-descriptions-item>
+          <el-descriptions-item label="重试原因">
+            {{ detail.retryReason ? errorReason(detail.retryReason) : '该记录未保存重试原因' }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detail.retryReason" label="原因编码"><code>{{ detail.retryReason }}</code></el-descriptions-item>
+          <el-descriptions-item label="首次尝试耗时">{{ duration(detail.retryElapsedMs, true) }}</el-descriptions-item>
+          <el-descriptions-item label="重试前等待">{{ duration(detail.retryDelayMs, true) }}</el-descriptions-item>
+        </el-descriptions>
         <el-alert v-if="props.errorType === 'TIMEOUT_PENDING' && detail.status === 'PROCESSING'"
           title="已超过 2 分钟，可能仍在处理或日志未更新。请刷新详情并核对积分流水。"
           type="warning" show-icon :closable="false" />

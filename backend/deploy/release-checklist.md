@@ -1,6 +1,6 @@
 # 一盏茗后端数据库迁移发布清单
 
-本次发布要求数据库达到 V15。正式环境启动时校验 Flyway 历史与关键表、字段、索引。日常应用启动可以关闭迁移，继续执行结构校验。
+本次发布要求数据库达到 V16。正式环境启动时校验 Flyway 历史与关键表、字段、索引。日常应用启动可以关闭迁移，继续执行结构校验。
 
 ## 1. 升级前只读检查
 
@@ -88,6 +88,7 @@ mysql --login-path=ming-restore --default-character-set=utf8mb4 \
 | V13 | `tea_record.operation_id` 及用户和操作 ID 的联合唯一键 |
 | V14 | `upload_file`、`upload_quota`、`upload_file_reference` 及相关索引、外键 |
 | V15 | `tea_record.creation_fingerprint`，品茶记录编辑后仍可识别首次创建请求 |
+| V16 | AI 问答日志新增重试阶段、原因、耗时和等待时间 |
 
 检查器读取 `src/main/resources/db/schema/migration-structure.tsv`。每行记录对象定义首次出现或发生改变的版本，按版本累积得到当时的结构。新增迁移时，在独立 MySQL 8 测试库逐版本运行 SQL，用 `MigrationSchemaRequirements.STRUCTURE_SQL` 查询元数据，将对应版本的结构差异加入清单，并同步更新发布版本和验收。目标环境须先在同版本 MySQL 副本上完成验证。
 
@@ -110,8 +111,8 @@ $env:L02_TEST_USERNAME = 'ming_l02_test'
 
 | 编号 | 验收结果 |
 |---|---|
-| L02-01 | 空库成功执行 V1 到 V15，Spring 在迁移完成后运行校验 |
-| L02-02 | V7 升至 V15，用户、积分及收藏数据保留；无历史 V1 旧库经明确基线登记后升级 |
+| L02-01 | 空库成功执行 V1 到 V16，Spring 在迁移完成后运行校验 |
+| L02-02 | V7 升至 V16，用户、积分及收藏数据保留；无历史 V1 旧库经明确基线登记后升级 |
 | L02-03 | 重复执行迁移的新增执行数为零，历史与反馈数据保持一致 |
 | L02-04 | 缺少反馈表时阻止 Spring 启动并指出表名 |
 | L02-05 | 缺少地区字段、索引唯一性错误、同名唯一索引出现额外列或列顺序变化时校验失败 |

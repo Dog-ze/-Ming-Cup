@@ -609,6 +609,8 @@ class AiChatServiceTest {
         verify(deepSeekClient).stream(any(), any(), anyInt(), any());
         verify(settlements).begin(8L, "retry-success");
         verify(questionLogs).start(eq(8L), eq("retry-success"), anyLong());
+        verify(questionLogs).retried(eq(ticket), argThat(info -> info.stage() == AiFailureLog.Stage.CLASSIFY
+                && info.reason().equals("CONNECT_TIMEOUT") && info.delayMs() == 0));
         verify(questionLogs).classified(eq(ticket), any(), eq(1));
         verify(questionLogs).finish(eq(ticket), any(), eq(AiQuestionStatus.SUCCESS), eq(1));
         verify(refunds, never()).refundNow(anyLong());
@@ -622,6 +624,7 @@ class AiChatServiceTest {
         when(classifier.classify(any(), any())).thenThrow(DeepSeekException.http(504));
         assertThatThrownBy(() -> service.stream(8L, request, ignored -> {})).isInstanceOf(DeepSeekException.class);
         verify(classifier, times(2)).classify(any(), any());
+        verify(questionLogs).retried(eq(ticket), argThat(info -> info.reason().equals("UPSTREAM_HTTP_504")));
         verify(settlements).begin(8L, "retry-failure");
         verify(refunds).refundNow(SETTLEMENT_ID);
         verify(questionLogs).failed(eq(ticket), isNull(), eq(AiQuestionStatus.FAILED), eq(1),
@@ -1248,6 +1251,35 @@ class AiChatServiceTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "给我推荐一下适合我的茶叶,false", "推荐一些适合我的茶叶,true"})
+    void clearPersonalizedRecommendationReachesTeaSelection(String question, boolean continuing) {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "sessionSecret", "test-key");
+        var filter = new RecommendationSession.Filter("红茶", "清淡", FavoriteMode.NONE, false, false,
+                null, List.of(), List.of(), 1);
+        var state = RecommendationSession.State.start(7L, List.of()).update(filter, List.of(9L), List.of());
+        var token = continuing ? RecommendationSession.encode(mapper, "test-key", state) : null;
+        var request = new AiChatRequest(question, "泉州市", null, null, "personalized", List.of(),
+                true, true, true, true, false, List.of(), true, token, continuing);
+        when(classifier.changes(anyString(), any(), anyBoolean()))
+                .thenThrow(new DeepSeekException("INVALID_CLASSIFICATION", "模拟无效分类"));
+        var tea = cardTea(1L, "祁门红茶");
+        tea.setCategory("红茶");
+        tea.setSuitableStrength("清淡");
+        when(teaMapper.selectAiContinuationTea(eq(7L), eq("NONE"), eq(continuing ? List.of(9L) : List.of()),
+                eq(List.of()), eq(continuing ? "红茶" : null), eq(continuing ? "清淡" : null),
+                anyBoolean(), any(), any(), any(), any(), any(), anyBoolean())).thenReturn(List.of(tea));
+        publishAnswer(selection("1"));
+
+        var result = service.stream(7L, request, ignored -> {}, System.nanoTime());
+
+        assertThat(result.recommendCards()).extracting(AiChatTeaCard::name).containsExactly("祁门红茶");
+        var next = RecommendationSession.read(mapper, "test-key", 7L, result.recommendationState(), List.of());
+        assertThat(next.filter().count()).isEqualTo(continuing ? 3 : 1);
+        verifyNoInteractions(classifier);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"fallback,true", "fallback,false", "stale_cache,true", "stale_cache,false"})
     void statefulRecommendationNeverUsesDowngradedWeather(String source, boolean supportsSources) {
         org.springframework.test.util.ReflectionTestUtils.setField(service, "sessionSecret", "test-key");
@@ -1396,6 +1428,49 @@ class AiChatServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(service,"sessionSecret","test-key");
         var request=new AiChatRequest(q,"泉州市",null,null,"reco-test",List.of(),true,true,true,true,false,List.of(),true,token);
         return service.stream(7L,request,text::append,System.nanoTime());
+    }
+
+    @Test void untriedTeaUsesPersonalRecordsBeforeRankingAndKeepsFilterForFollowUps() {
+        when(teaMapper.findRecordedTeaIds(7L)).thenReturn(List.of(13L));
+        when(teaMapper.selectAiContinuationTea(eq(7L), eq("NONE"), eq(List.of(13L)), any(),
+                any(), any(), anyBoolean(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenReturn(List.of(cardTea(1L, "龙井"), cardTea(2L, "碧螺春")));
+        publishAnswer(selection("1,2"));
+        var response = adjustment("给我推荐一些我没尝试过的茶", null, new StringBuilder());
+        assertThat(response.recommendCards()).extracting("teaId").containsExactly(1L, 2L);
+        assertThat(response.sources()).contains(AiAnswerSource.USER_TEA_RECORDS);
+        verifyNoInteractions(classifier);
+        var saved = RecommendationSession.read(mapper, "test-key", 7, response.recommendationState(), List.of());
+        assertThat(saved.direct("还有其他选择吗？").state().filter().untried()).isTrue();
+        assertThat(saved.direct("推荐我没收藏过的茶")).isNull();
+    }
+
+    @Test void unseenTeaFollowUpExcludesFavoriteHistoryAndTastingRecordsTogether() {
+        var filter = new RecommendationSession.Filter("青茶", "清淡", FavoriteMode.NONE, false, false,
+                "铁观音", List.of(), List.of(), 2);
+        var previous = RecommendationSession.State.start(7L, List.of()).update(filter, List.of(5L), List.of());
+        var token = RecommendationSession.encode(mapper, "test-key", previous);
+        when(classifier.changes(anyString(), any(), anyBoolean()))
+                .thenThrow(new DeepSeekException("INVALID_CLASSIFICATION", "模拟无效分类"));
+        when(teaMapper.findRecordedTeaIds(7L)).thenReturn(List.of(13L));
+        var candidate = cardTea(1L, "清香乌龙");
+        candidate.setCategory("青茶");
+        candidate.setSuitableStrength("清淡");
+        when(teaMapper.selectAiContinuationTea(eq(7L), eq("EXCLUDE_EVER"), eq(List.of(13L, 5L)),
+                eq(List.of()), eq("青茶"), eq("清淡"), anyBoolean(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenReturn(List.of(candidate));
+        publishAnswer(selection("1"));
+
+        var text = new StringBuilder();
+        var response = adjustment("有没有我没收藏或记录过的", token, text);
+
+        assertThat(response.recommendCards()).extracting("teaId").containsExactly(1L);
+        assertThat(text).contains("未被你收藏过，也未出现在你的品茶记录中");
+        var saved = RecommendationSession.read(mapper, "test-key", 7L, response.recommendationState(), List.of());
+        var next = saved.direct("还有其他选择吗？").state().filter();
+        assertThat(next.favorite()).isEqualTo(FavoriteMode.EXCLUDE_EVER);
+        assertThat(next.untried()).isTrue();
+        verifyNoInteractions(classifier);
     }
 
     @Test void otherChoicesFollowUpKeepsConditionsAndSkipsPreviouslyRecommendedTea() {

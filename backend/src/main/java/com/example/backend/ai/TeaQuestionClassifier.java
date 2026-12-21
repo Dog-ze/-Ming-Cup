@@ -11,6 +11,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
@@ -51,12 +52,18 @@ public class TeaQuestionClassifier {
 
     static final int MAX_RECOMMENDATIONS = 3;
 
+    private static final Pattern PERSONALIZED_RECOMMENDATION = Pattern.compile(
+            "(?:请)?(?:帮我|给我|为我)?推荐(一下|一些|一款|一种|几款|几种)?适合我的茶(?:叶)?[。！!？?]*");
+
     private static final int HISTORY_LIMIT = 8;
-    private static final Set<String> FIELDS = Set.of("scope", "intent", "teaName", "query");
-    private static final Set<String> COUNT_FIELDS = Set.of("scope", "intent", "teaName", "query", "recommendCount");
-    private static final Set<String> FAVORITE_FIELDS = Set.of("scope", "intent", "teaName", "query", "recommendCount", "favoriteMode");
-    private static final Set<String> CONTEXT_FIELDS = Set.of("scope", "intent", "teaName", "query", "recommendCount",
-            "favoriteMode", "recommendationAction", "requiredCategory", "requiredStrength");
+    private static final Pattern JSON_FENCE = Pattern.compile("(?is)^```(?:json)?\\s*(.*?)\\s*```$");
+    private static final Pattern TASTING_EXCLUSION = Pattern.compile(
+            "(?:未|没(?:有)?|不曾|从未|尚未).*?(?:记录|喝|品尝|尝试|记)过"
+                    + "|(?:排除|避开|去掉|别选|不要).*(?:品茶记录|茶记|已记录|喝过)"
+                    + "|(?:品茶记录|茶记|已记录|喝过).*(?:也不要|不推荐|排除|跳过)"
+                    + "|(?:品茶记录|茶记)(?:里|中)?(?:没有|没出现过|未收录)");
+    private static final String CATEGORY_LABELS = "绿茶|白茶|黄茶|青茶|乌龙茶|红茶|黑茶|花草|花茶";
+    private static final String STRENGTH_LABELS = "清淡|适中|浓厚|浓烈";
     private static final Set<String> TEA_CATEGORIES = com.example.backend.enums.TeaCategory.LABELS;
     private static final Set<String> TEA_STRENGTHS = java.util.Arrays.stream(com.example.backend.enums.StrengthPreference.values())
             .map(com.example.backend.enums.StrengthPreference::getLabel).collect(java.util.stream.Collectors.toSet());
@@ -78,7 +85,7 @@ public class TeaQuestionClassifier {
             混合请求若茶相关部分可独立回答，选 IN_SCOPE，query 只保留茶相关诉求。
             多个茶相关意图优先选用户强调的，否则选第一个，query 保留全部茶相关诉求。
             recommendCount 仅 RECOMMEND 填用户希望最终选出的款数，其他情况填 null。
-            默认 1，推荐两种或两款填 2，几款、多种、三款及以上填 3。候选数量不等于推荐数量。
+            默认 1，推荐两种或两款填 2，一些、几款、多种、三款及以上填 3。候选数量不等于推荐数量。
             “龙井和碧螺春只选一款”填 1，teaName 填 null，query 保留两种茶和只选一款的要求。
             本人的茶叶收藏查询及收藏推荐属于 IN_SCOPE。favoriteMode 仅使用以下枚举：
             NONE 普通问题不查询收藏；LIST 查询本人当前收藏（GENERAL）；PROFILE 分析本人收藏偏好（GENERAL）；
@@ -107,10 +114,14 @@ public class TeaQuestionClassifier {
 
     /** history 由调用方提供，仅包含本会话当前问题之前的消息。 */
     public Result classify(String currentQuestion, List<Turn> history) {
+        Integer count = personalizedRecommendationCount(currentQuestion, 1);
+        if (count != null) {
+            return new Result(Scope.IN_SCOPE, Intent.RECOMMEND, null, currentQuestion, count);
+        }
         List<Turn> recent = history.subList(Math.max(0, history.size() - HISTORY_LIMIT), history.size());
         String input = mapper.writeValueAsString(Map.of("currentQuestion", currentQuestion, "history", recent));
         // 只执行一次分类，由问茶服务统一控制分类和回答的重试次数。
-        Result result = enforceExplicitExclusion(parse(client.complete(PROMPT, input, 1200)), currentQuestion);
+        Result result = enforceExplicitExclusion(parse(client.complete(PROMPT, input, 1200), currentQuestion), currentQuestion);
         // 紧接明确收藏限制的简短换茶追问，防止模型意外漏掉上一轮限制。
         if (result.intent() == Intent.RECOMMEND && result.recommendationAction() == RecommendationAction.ALTERNATIVE
                 && result.favoriteMode() == FavoriteMode.NONE && isSimpleAlternative(currentQuestion)) {
@@ -128,6 +139,18 @@ public class TeaQuestionClassifier {
             }
         }
         return result;
+    }
+
+    // 只识别完整的无额外条件请求，保留附带预算、茶类等条件的模型分类流程。
+    static Integer personalizedRecommendationCount(String question, int defaultCount) {
+        var match = PERSONALIZED_RECOMMENDATION.matcher(question.strip());
+        if (!match.matches()) return null;
+        String amount = match.group(1);
+        if (amount == null || amount.equals("一下")) return defaultCount;
+        return switch (amount) {
+            case "一款", "一种" -> 1;
+            default -> MAX_RECOMMENDATIONS;
+        };
     }
 
     // 兼容旧分类响应；普通收藏查询仍由模型判断，不用宽泛的“收藏”关键词触发查询。
@@ -152,69 +175,236 @@ public class TeaQuestionClassifier {
                 .matches("^(?:还有其他的吗|还有别的吗|还有其它的吗|换一款|换一种|再推荐一款|再推荐一种|推荐其他的茶)[。！!？?]*$");
     }
 
-    // 仅新客户端使用。基础分类继续走同一个严格校验器。
+    // 模型提取意图和原文证据，应用层从证据确定实际筛选值。
     RecommendationSession.Change changes(String question, List<Turn> history, boolean active) {
         String instructions = BASE_PROMPT + """
-                以下为本接口最终规则，覆盖上文有关继承条件、否定茶名和输出格式的说明。
-                输出 {"base":{"scope":"IN_SCOPE","intent":"RECOMMEND","teaName":null,"query":"改成适中",
-                "recommendCount":null,"favoriteMode":"NONE","recommendationAction":"REFINE",
-                "requiredCategory":null,"requiredStrength":"适中"},"delta":{"strength":"适中"}}。
-                base 恰有上例九个键。非推荐 delta 为空对象，沿用普通分类规则，action 用 NEW。
-                有进行中推荐时，调整、简短补充用 REFINE，换一款用 ALTERNATIVE，独立新请求用 NEW。
-                推荐时只抽取本轮明确改变的字段，不从历史复制。未提及的值置 null，收藏用 NONE。
-                delta 仅包含本轮改动，键限 category,strength,favorite,count,include,exclude,clearName,
-                clearExclusions,soft,removeSoft,clearSoft,similar,clearSimilar,repeat,noRepeat。每个值必须是当前问题的原文短语。
-                category 和 strength 对应 base 的规范值，不限时置 null。否定茶类或浓淡不得转成正向字段；无法表示则澄清。收藏不限对应 NONE。
-                count 的证据包含完整数量和量词，例如“十二款”，不得截取“二款”。推荐数量上限为三款。
-                include/exclude 二选一，base.teaName 填相应原文茶名，排除收藏不等于排除茶名。
-                soft 只提取香型、苦涩、用途、指定参考茶相似性等其他要求，保留否定词。分项取消用 removeSoft，只有全部清除时才用 clearSoft。
-                例如“花香换成果香”返回 removeSoft 为花香、soft 为果香，其余要求不变。
-                收藏相似只用 similar，不改变已有的收藏限制。按原文提供完整否定和解除短语。
-                浓淡、茶类和茶名的证据只填值本身，不限时填诸如“茶类不限”的完整指令。
-                喜欢与本人收藏相似的茶用 similar；取消相似要求用 clearSimilar。允许重复用 repeat。
-                例如“只要红茶，排除已收藏的，指定正山小种” delta 为
-                {"category":"红茶","favorite":"排除已收藏的","include":"正山小种"}。
-                茶类、浓淡规范值分别为
+                最终 JSON 结构如下，取代上文有关输出字段的说明：
+                {"base":{"scope":"IN_SCOPE","intent":"RECOMMEND","recommendationAction":"REFINE"},
+                 "delta":{"strength":"适中"}}
+                RECOMMEND 的 base 只填 scope、intent、recommendationAction。换一款或其他选择用 ALTERNATIVE，
+                调整或继续当前推荐用 REFINE，首次推荐用 NEW。其他意图可填 query、teaName 和 favoriteMode。
+                delta 只提取本轮条件，每个值引用当前问题的连续原文，禁止改写、补词或填 null。
+                表示保持或沿用上一轮某项条件时，省略该字段，程序会继承已保存的值。
+                可用键为 category,strength,count,include,exclude,favorite,untried,similar,repeat,noRepeat,
+                clearName,clearExclusions,clearSimilar,soft,removeSoft,clearSoft。
+                茶类、浓淡、茶名用原文值。绿茶、红茶、乌龙茶等属于 category，只有具体茶名才用 include 或 exclude。
+                只在用户明确取消限制时填 clear 字段。修改茶类不等于用户明确取消指定茶名。
+                favorite 引用收藏范围；untried 引用未喝过或未记录过的限制。
+                “找几种我没收藏也没喝过的茶”应同时填 favorite 和 untried，可引用同一句组合条件。
+                count 要保留完整数量及量词；soft 用于香型、苦涩、预算、场景、否定茶类等，
+                多项软条件用 soft 数组逐条引用。允许重复或取消限制必须有完整授权原文。
+                确有歧义时，在顶层 clarify 数组填写对应的 delta 键，勿为未提及的条件要求确认。
+                用户明确在选茶但希望先确认一个条件时，保持 IN_SCOPE 和 RECOMMEND，只澄清该条件。
+                茶类和浓淡可参考以下规范值，证据保留原文：
                 """ + TEA_CATEGORIES + TEA_STRENGTHS;
-        String input = mapper.writeValueAsString(Map.of("currentQuestion",question,"history",history,"active",active));
-        String raw = client.complete(instructions,input,1200);
+        String input = mapper.writeValueAsString(Map.of("currentQuestion", question, "history", history, "active", active));
         try {
-            var root = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
-                    DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(raw);
-            if (!root.isObject() || !root.propertyNames().equals(Set.of("base","delta"))
-                    || !root.get("delta").isObject() || !CONTEXT_FIELDS.equals(root.get("base").propertyNames())) throw invalidResult();
-            var base = parse(root.get("base").toString());
-            var fields = new java.util.HashMap<String,String>();
-            for (var key : root.get("delta").propertyNames()) {
-                String evidence = nullableText(root.get("delta").get(key));
-                if (!RecommendationSession.KEYS.contains(key) || evidence == null || !question.contains(evidence)) throw invalidResult();
-                if (key.equals("repeat") && question.matches("(?s).*(?:不允许|禁止|不要|不能|不可以|避免)重复.*"))
-                    throw invalidResult();
-                fields.put(key,evidence);
+            var root = readObject(client.complete(instructions, input, 1200));
+            var base = root.path("base");
+            if (!base.isObject()) base = root;
+            Scope scope = readEnum(Scope.class, text(base.get("scope")), null);
+            Intent intent = readEnum(Intent.class, text(base.get("intent")), null);
+            if (scope == null || scope == Scope.IN_SCOPE && intent == null) throw invalidResult();
+            if (scope == Scope.UNCLEAR && explicitChoiceToClarify(question) != null) {
+                return recommendationChange(root, base, question, active);
             }
-            if (base.intent() == Intent.RECOMMEND) {
-                JsonNode rawCount = root.get("base").get("recommendCount");
-                if (fields.containsKey("count") && (rawCount == null || rawCount.isNull()
-                        || !rawCount.isIntegralNumber() || !rawCount.canConvertToInt() || rawCount.asInt() < 1))
-                    throw invalidResult();
-                if (base.teaName()!=null && (!question.contains(base.teaName())
-                        || fields.containsKey("include")==fields.containsKey("exclude"))) throw invalidResult();
-                if (base.teaName()==null && (fields.containsKey("include") || fields.containsKey("exclude"))
-                        || base.requiredCategory()!=null && !fields.containsKey("category")
-                        || base.requiredStrength()!=null && !fields.containsKey("strength")
-                        || base.favoriteMode()!=FavoriteMode.NONE && !fields.containsKey("favorite") && !fields.containsKey("similar"))
-                    throw invalidResult();
+            if (scope != Scope.IN_SCOPE) {
+                return new RecommendationSession.Change(new Result(scope, null, null, null), Map.of(), question);
             }
-            if (base.intent()==Intent.RECOMMEND) {
-                for (var entry : fields.entrySet()) {
-                    if (!matchesField(base,entry.getKey(),entry.getValue(),question)) throw invalidResult();
+            if (intent != Intent.RECOMMEND) {
+                FavoriteMode mode = readEnum(FavoriteMode.class, text(base.get("favoriteMode")), FavoriteMode.NONE);
+                if (mode.isRecommendation() || intent != Intent.GENERAL) mode = FavoriteMode.NONE;
+                String query = text(base.get("query"));
+                var result = new Result(scope, intent, text(base.get("teaName")), query == null ? question : query, null, mode);
+                return new RecommendationSession.Change(result, Map.of(), question);
+            }
+            return recommendationChange(root, base, question, active);
+        } catch (JacksonException | IllegalArgumentException ex) {
+            throw invalidResult();
+        }
+    }
+
+    private RecommendationSession.Change recommendationChange(JsonNode root, JsonNode base, String question, boolean active) {
+        var fields = new java.util.LinkedHashMap<String, String>();
+        var unresolved = new java.util.LinkedHashSet<String>();
+        var retained = retainedFields(question);
+        JsonNode delta = root.path("delta");
+        if (!delta.isMissingNode() && !delta.isNull() && !delta.isObject()) unresolved.add("推荐");
+        if (delta.isObject()) {
+            for (String key : delta.propertyNames()) {
+                if (!RecommendationSession.KEYS.contains(key) || delta.get(key).isNull()) continue;
+                var node = delta.get(key);
+                if (key.equals("soft") && node.isArray()) {
+                    var preferences = new java.util.ArrayList<String>();
+                    for (var value : node) {
+                        String quote = grounded(text(value), question);
+                        if (quote != null) preferences.add(quote);
+                        else unresolved.add(fieldLabel(key));
+                    }
+                    if (!preferences.isEmpty()) fields.put(key, String.join("，", preferences));
+                } else {
+                    String quote = grounded(text(node), question);
+                    if (quote != null) fields.put(key, quote);
+                    else if (!key.startsWith("clear") && !retained.contains(key)) unresolved.add(fieldLabel(key));
                 }
-                if (fields.containsKey("repeat") && fields.containsKey("noRepeat")
-                        || fields.containsKey("clearName") && fields.containsKey("include")
-                        || fields.containsKey("clearSimilar") && fields.containsKey("similar")) throw invalidResult();
             }
-            return new RecommendationSession.Change(base, Map.copyOf(fields),question);
-        } catch (JacksonException | IllegalArgumentException ex) { throw invalidResult(); }
+        }
+        // These filters have database semantics even if the model leaves out one side of a combined request.
+        for (String clause : clauses(question)) {
+            if (tastingExclusion(clause)) fields.putIfAbsent("untried", clause);
+            if (clause.matches(".*(?:从未|不曾|未|没(?:有)?)(?:把.*?加入|加过)?收藏.*")) {
+                fields.putIfAbsent("favorite", "收藏");
+            }
+        }
+        reconcileTeaCategory(fields, question);
+        if (retained.contains("category") && fields.containsKey("category")
+                && !TEA_CATEGORIES.contains(com.example.backend.enums.TeaCategory.normalize(fields.get("category")))) {
+            fields.remove("category");
+        }
+        if (retained.contains("strength") && strengthValue(fields.get("strength")) == null) fields.remove("strength");
+        var clarification = root.path("clarify");
+        if (clarification.isArray()) {
+            for (var field : clarification) {
+                String key = text(field);
+                if (key != null && RecommendationSession.KEYS.contains(key) && !retained.contains(key)) {
+                    fields.remove(key);
+                    unresolved.add(fieldLabel(key));
+                }
+            }
+        }
+        String explicitChoice = explicitChoiceToClarify(question);
+        if (explicitChoice != null) {
+            fields.remove(explicitChoice);
+            unresolved.add(fieldLabel(explicitChoice));
+        }
+        markConflicting(fields, unresolved, "include", "exclude");
+        markConflicting(fields, unresolved, "clearName", "include");
+        markConflicting(fields, unresolved, "repeat", "noRepeat");
+        markConflicting(fields, unresolved, "similar", "clearSimilar");
+        var action = readEnum(RecommendationAction.class, text(base.get("recommendationAction")),
+                active ? RecommendationAction.REFINE : RecommendationAction.NEW);
+        String name = fields.getOrDefault("include", fields.get("exclude"));
+        String category = com.example.backend.enums.TeaCategory.normalize(fields.get("category"));
+        String strength = strengthValue(fields.get("strength"));
+        if (category != null && !TEA_CATEGORIES.contains(category)) category = null;
+        if (strength != null && !TEA_STRENGTHS.contains(strength)) strength = null;
+        Integer count = null;
+        if (fields.containsKey("count")) {
+            for (int n = 1; n <= MAX_RECOMMENDATIONS; n++) {
+                if (countMatches(n, fields.get("count"), question)) count = n;
+            }
+            if (count == null) {
+                fields.remove("count");
+                unresolved.add(fieldLabel("count"));
+            }
+        }
+        FavoriteMode mode = favoriteFromEvidence(fields.get("favorite"), question);
+        if (mode == null) {
+            fields.remove("favorite");
+            unresolved.add(fieldLabel("favorite"));
+            mode = FavoriteMode.NONE;
+        }
+        var decoded = new Result(Scope.IN_SCOPE, Intent.RECOMMEND, name, question, count, mode, action, category, strength);
+        fields.entrySet().removeIf(field -> {
+            if (matchesField(decoded, field.getKey(), field.getValue(), question)) return false;
+            if (!field.getKey().startsWith("clear")) unresolved.add(fieldLabel(field.getKey()));
+            return true;
+        });
+        return new RecommendationSession.Change(decoded, Map.copyOf(fields), question, List.copyOf(unresolved));
+    }
+
+    private static void markConflicting(Map<String, String> fields, Set<String> unresolved, String first, String second) {
+        if (fields.containsKey(first) && fields.containsKey(second)) {
+            fields.remove(first);
+            fields.remove(second);
+            unresolved.add(fieldLabel(second));
+        }
+    }
+
+    private static Set<String> retainedFields(String question) {
+        var retained = new java.util.HashSet<String>();
+        for (String clause : clauses(question)) {
+            if (!clause.matches(".*(?:保持|沿用|继续按|照旧|维持|保留|不变|不改).*")) continue;
+            if (clause.matches(".*(?:茶类|茶种|种类).*")) retained.add("category");
+            if (clause.matches(".*(?:口味|浓淡|浓度).*")) retained.add("strength");
+        }
+        return retained;
+    }
+
+    private static void reconcileTeaCategory(Map<String, String> fields, String question) {
+        String named = fields.get("include");
+        if (named == null) return;
+        String label = normalized(named)
+                .replaceFirst("^(?:能不能|能否|可否|能|给我|请|把范围|茶类|种类|推荐|改到|改成|换成|换到|想喝|选|用)+", "")
+                .replaceFirst("(?:可以吗|怎么样|行吗|吗|呢)?[?。！!]*$", "");
+        String category = com.example.backend.enums.TeaCategory.normalize(label);
+        if (TEA_CATEGORIES.contains(category) && normalized(question).contains(label)) {
+            fields.remove("include");
+            fields.putIfAbsent("category", label);
+        }
+    }
+
+    private FavoriteMode favoriteFromEvidence(String evidence, String question) {
+        if (evidence == null) return FavoriteMode.NONE;
+        for (var mode : List.of(FavoriteMode.EXCLUDE_EVER, FavoriteMode.EXCLUDE_CURRENT, FavoriteMode.ONLY_CURRENT, FavoriteMode.NONE)) {
+            if (favoriteMatches(mode, question, evidence, !RecommendationSession.asking(question))) return mode;
+        }
+        return null;
+    }
+
+    private static String fieldLabel(String key) {
+        return switch (key) {
+            case "category" -> "茶类";
+            case "strength" -> "浓淡";
+            case "count" -> "款数";
+            case "include", "exclude", "clearName", "clearExclusions" -> "指定或排除的茶名";
+            case "favorite", "similar", "clearSimilar" -> "收藏范围";
+            case "untried" -> "品茶记录筛选";
+            case "repeat", "noRepeat" -> "是否重复推荐";
+            default -> "口味或用途";
+        };
+    }
+
+    private static String grounded(String quote, String question) {
+        return quote != null && normalized(question).contains(normalized(quote)) ? quote : null;
+    }
+
+    private static String strengthValue(String evidence) {
+        if (evidence == null) return null;
+        return switch (normalized(evidence)) {
+            case "清淡", "淡", "淡一点", "清淡一点", "淡一些", "清淡一些" -> "清淡";
+            case "适中", "中等", "不浓不淡" -> "适中";
+            case "浓厚", "浓烈", "浓一点", "浓一些", "浓厚一点" -> "浓厚";
+            default -> null;
+        };
+    }
+
+    private static boolean tastingExclusion(String clause) {
+        return TASTING_EXCLUSION.matcher(clause).find() && !ambiguousNegation(clause);
+    }
+
+    private JsonNode readObject(String raw) {
+        String content = raw.strip();
+        var fenced = JSON_FENCE.matcher(content);
+        if (fenced.matches()) content = fenced.group(1);
+        var json = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(content);
+        if (json == null || !json.isObject()) throw invalidResult();
+        return json;
+    }
+
+    private static String text(JsonNode node) {
+        if (node == null || !node.isString() || node.asString().isBlank()) return null;
+        return node.asString().strip();
+    }
+
+    private static <E extends Enum<E>> E readEnum(Class<E> type, String value, E fallback) {
+        if (value == null) return fallback;
+        try {
+            return Enum.valueOf(type, value.toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            return fallback;
+        }
     }
 
     // The classifier may select a short evidence span. Check the surrounding clause as well.
@@ -227,6 +417,8 @@ public class TeaQuestionClassifier {
         return normalized(question).split("[，,。；;！!？?、]|但是|不过|而且|同时|以及");
     }
     private static boolean hasNegation(String clause, String phrase) {
+        // A modal question such as 能不能 requests an action and does not negate that action.
+        clause = withoutQuestionModals(clause);
         String p=java.util.regex.Pattern.quote(phrase);
         return clause.matches(".*"+NEGATIVE_INTENT+".*"+p+".*")
                 || clause.matches(".*(?:不|非)(?:太|那么|怎么|够)?"+p+".*")
@@ -234,7 +426,12 @@ public class TeaQuestionClassifier {
                         + "(?:"+NEGATIVE_INTENT+"|不行|不可以|除外).*");
     }
     private static boolean ambiguousNegation(String clause) {
-        return clause.matches(".*(?:不要|不想|不能|不用|无需|不必|不允许)(?:再)?(?:排除|避开|拒绝|不要|不喝|不选|不推荐).*");
+        return withoutQuestionModals(clause)
+                .matches(".*(?:不要|不想|不能|不用|无需|不必|不允许)(?:再)?(?:排除|避开|拒绝|不要|不喝|不选|不推荐).*");
+    }
+
+    private static String withoutQuestionModals(String clause) {
+        return clause.replaceAll("能不能|可不可以|可以不可以|行不行|方不方便", "");
     }
 
     // Evaluate the clause containing the actual tea name, including negation outside the model's evidence.
@@ -273,11 +470,13 @@ public class TeaQuestionClassifier {
             if (release && clear) {
                 actual=FavoriteMode.NONE;
             } else if (ambiguousNegation(clause)
-                    || clause.matches(".*(?:不要|不想|不能|不用|不必|不允许|不需要).*(?:只|仅).*收藏.*")
+                    || withoutQuestionModals(clause).matches(".*(?:不要|不想|不能|不用|不必|不允许|不需要).*(?:只|仅).*收藏.*")
                     || clause.matches(".*(?:不要|不想|不推荐|不考虑|排除).*?(?:未收藏|没收藏|没有收藏|从未收藏).*")) {
                 return false;
             } else {
-                boolean ever = clause.matches(".*(?:从未收藏|未收藏过|没收藏过|没有收藏过|不曾收藏).*")
+                boolean ever = clause.matches(".*(?:从未收藏|未收藏过|没收藏过|没有收藏过|不曾收藏|没(?:有)?加过收藏).*")
+                        || clause.matches(".*(?:排除|避开|不要|别选).*(?:曾(?:经)?|以前|历史上).*收藏.*")
+                        || clause.matches(".*(?:未|没(?:有)?)收藏(?:或(?:者)?|和|也没|也没有|也未).*(?:记录|喝|尝)过.*")
                         || (hasNegation(clause,"收藏过") && clause.contains("收藏过"));
                 boolean excluded=ever || clause.matches(".*(?:未收藏|没收藏|没有收藏|不收藏).*")
                         || hasNegation(clause,"收藏") || hasNegation(clause,"已收藏");
@@ -300,11 +499,12 @@ public class TeaQuestionClassifier {
         String e=normalized(evidence);
         var numbers=java.util.regex.Pattern.compile(
                 "(?<![0-9零〇一二两三四五六七八九十百千万亿壹贰叁.点负-])"
-                        +"([0-9]+|[零〇一二两三四五六七八九十百千万亿壹贰叁]+|几|多)(?:款|种|个)")
+                        +"([0-9]+|[零〇一二两三四五六七八九十百千万亿壹贰叁]+|几|多)(?:款|种|个)"
+                        +"|(?<=推荐|推荐给我)一些")
                 .matcher(q);
         int matches=0;
         while (numbers.find()) {
-            String n=numbers.group(1);
+            String n=numbers.group(1) == null ? "一些" : numbers.group(1);
             int value;
             if (n.matches("[0-9]+")) {
                 // Compare only up to the existing recommendation cap, without integer overflow.
@@ -312,7 +512,7 @@ public class TeaQuestionClassifier {
                 value=digits.length()>1 ? MAX_RECOMMENDATIONS : Math.min(MAX_RECOMMENDATIONS,digits.charAt(0)-'0');
             } else if (n.matches("[一壹]")) value=1;
             else if (n.matches("[二两贰]")) value=2;
-            else if (n.matches("[三叁四五六七八九几多]") ||
+            else if (n.equals("一些") || n.matches("[三叁四五六七八九几多]") ||
                     n.matches("(?:[一二两三四五六七八九])?十[一二三四五六七八九]?")
                     || n.matches("[一二两三四五六七八九][百千万亿][零〇一二两三四五六七八九十百千万亿]*"))
                 value=MAX_RECOMMENDATIONS;
@@ -337,22 +537,26 @@ public class TeaQuestionClassifier {
         return switch(key) {
             case "category" -> b.requiredCategory()==null
                     ? clear && e.matches("(?:(?:茶类|茶种|种类)(?:不限|不限制|都可以)|(?:取消|解除|不限)茶类(?:限制)?)")
-                    : affirmative && b.requiredCategory().equals(com.example.backend.enums.TeaCategory.normalize(e))
-                            && nameMatches(q,e,false);
+                    : b.requiredCategory().equals(com.example.backend.enums.TeaCategory.normalize(e))
+                            && nameMatches(q,e,false)
+                            && !hasAlternative(q, CATEGORY_LABELS);
             case "strength" -> b.requiredStrength()==null
                     ? clear && e.matches("(?:(?:浓淡|口味|浓度)(?:不限|都可以)|(?:取消|解除|不限)浓淡(?:限制)?)")
-                    : affirmative && b.requiredStrength().equals("浓烈".equals(e) ?
-                            com.example.backend.enums.StrengthPreference.STRONG.getLabel() : e)
-                            && nameMatches(q,e,false);
-            case "include","exclude" -> affirmative && e.contains(b.teaName())
+                    : b.requiredStrength().equals(strengthValue(e)) && nameMatches(q,e,false)
+                            && !hasAlternative(q, STRENGTH_LABELS);
+            case "include","exclude" -> b.teaName() != null && e.contains(b.teaName())
                     && nameMatches(q,b.teaName(),key.equals("exclude"));
-            case "favorite" -> affirmative && favoriteMatches(b.favoriteMode(),q,e,clear);
-            case "count" -> affirmative && countMatches(b.recommendCount(),e,q);
+            case "favorite" -> favoriteMatches(b.favoriteMode(),q,e,clear);
+            case "count" -> countMatches(b.recommendCount(),e,q);
+            case "untried" -> java.util.Arrays.stream(clauses(q))
+                    .anyMatch(clause -> tastingExclusion(clause)
+                            && (clause.contains(normalized(e)) || normalized(e).contains(clause)));
             case "clearName" -> clear && e.matches("茶名不限|不指定茶名|取消指定(?:茶名)?");
             case "clearExclusions" -> clear && e.matches("(?:取消|清空|解除)排除(?:列表|茶名|限制|名单)");
             case "clearSimilar" -> clear && e.matches("不要求相似|不用相似|取消相似(?:性)?(?:要求)?");
             case "similar" -> affirmative && favoriteMatches(FavoriteMode.SIMILAR_NEW,q,e,clear);
-            case "repeat" -> affirmative && q.matches("(?:允许|可以|能|接受)重复(?:推荐)?|重复(?:推荐)?也可以|不用去重");
+            case "repeat" -> affirmative && e.matches("(?:允许|可以|能|接受)重复(?:推荐)?|重复(?:推荐)?也可以|不用去重")
+                    && !q.matches("(?s).*(?:不允许|禁止|不要|不能|不可以|避免|不接受)重复.*");
             case "noRepeat" -> e.matches(".*(?:不允许|禁止|不要|不能|不可以|避免|不接受)重复.*|去重");
             case "clearSoft" -> clear && e.matches("(?:取消|清空|清除)(?:全部|所有)偏好");
             case "removeSoft" -> clear && (q.contains(e+"换成") || q.contains(e+"改成")
@@ -362,15 +566,22 @@ public class TeaQuestionClassifier {
         };
     }
 
-    private Result parse(String raw) {
+    private static boolean hasAlternative(String question, String labels) {
+        String value = "(?:" + labels + ")";
+        return normalized(question).matches(".*" + value + "[,，]?(?:或(?:者)?|还是)" + value + ".*");
+    }
+
+    private static String explicitChoiceToClarify(String question) {
+        if (!normalized(question).matches(".*(?:没决定|没想好|不确定|先确认|先问).*")) return null;
+        if (hasAlternative(question, CATEGORY_LABELS)) return "category";
+        if (hasAlternative(question, STRENGTH_LABELS)) return "strength";
+        return null;
+    }
+
+    private Result parse(String raw, String question) {
         try {
-            JsonNode json = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
-                    DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(raw);
-            if (json == null || !json.isObject() || (!FIELDS.equals(json.propertyNames()) && !COUNT_FIELDS.equals(json.propertyNames())
-                    && !FAVORITE_FIELDS.equals(json.propertyNames()) && !CONTEXT_FIELDS.equals(json.propertyNames()))) {
-                throw invalidResult();
-            }
-            Scope scope = Scope.valueOf(json.get("scope").asString(""));
+            JsonNode json = readObject(raw);
+            Scope scope = Scope.valueOf(json.path("scope").asString(""));
             String intent = nullableText(json.get("intent"));
             String tea = nullableText(json.get("teaName"));
             String query = nullableText(json.get("query"));
@@ -383,9 +594,9 @@ public class TeaQuestionClassifier {
                 mode = FavoriteMode.valueOf(favorite.asString());
             }
             RecommendationAction action = RecommendationAction.NEW;
-            if (CONTEXT_FIELDS.equals(json.propertyNames())) {
-                JsonNode actionNode = json.get("recommendationAction");
-                if (actionNode == null || !actionNode.isString()) throw invalidResult();
+            JsonNode actionNode = json.get("recommendationAction");
+            if (actionNode != null && !actionNode.isNull()) {
+                if (!actionNode.isString()) throw invalidResult();
                 action = RecommendationAction.valueOf(actionNode.asString());
             }
             String category = parseAllowedText(json.get("requiredCategory"), TEA_CATEGORIES);
@@ -396,14 +607,14 @@ public class TeaQuestionClassifier {
                 }
                 requested = count.asInt();
             }
-            if (scope == Scope.IN_SCOPE && intent != null && query != null) {
+            if (scope == Scope.IN_SCOPE && intent != null) {
                 Intent parsed = Intent.valueOf(intent);
                 if (mode.isRecommendation() && parsed != Intent.RECOMMEND
                         || (mode == FavoriteMode.LIST || mode == FavoriteMode.PROFILE) && parsed != Intent.GENERAL) {
                     throw invalidResult();
                 }
                 if (parsed != Intent.RECOMMEND && (action != RecommendationAction.NEW || category != null || strength != null)) throw invalidResult();
-                return new Result(scope, parsed, tea, query, requested, mode, action, category, strength);
+                return new Result(scope, parsed, tea, query == null ? question : query, requested, mode, action, category, strength);
             }
             if (scope != Scope.IN_SCOPE && intent == null && tea == null && query == null && mode == FavoriteMode.NONE
                     && action == RecommendationAction.NEW && category == null && strength == null && requested == null) {
@@ -426,7 +637,7 @@ public class TeaQuestionClassifier {
     }
 
     private String nullableText(JsonNode value) {
-        if (value.isNull()) {
+        if (value == null || value.isNull()) {
             return null;
         }
         if (!value.isString() || value.asString().isBlank()) {

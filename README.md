@@ -61,11 +61,11 @@ backend/src/main/resources/application-local.example.yml
 | `DEEPSEEK_BASE_URL` | DeepSeek 服务地址，通常为 `https://api.deepseek.com` |
 | `DEEPSEEK_API_KEY` | DeepSeek API Key |
 | `DEEPSEEK_CHAT_MODEL` | DeepSeek 模型名称 |
-| `FLYWAY_ENABLED` | 首次初始化或升级时设为 `true`，当前版本需要迁移到 V15 |
+| `FLYWAY_ENABLED` | 首次初始化或升级时设为 `true`，当前版本需要迁移到 V16 |
 
 ### 3. 启动后端
 
-先创建独立的演示数据库并设置 `DB_URL`。首次启动时启用 Flyway，空库会从 V1 迁移到 V15。已有数据库的升级步骤见[发布检查清单](backend/deploy/release-checklist.md)。
+先创建独立的演示数据库并设置 `DB_URL`。首次启动时启用 Flyway，空库会从 V1 迁移到 V16。已有数据库的升级步骤见[发布检查清单](backend/deploy/release-checklist.md)。
 
 ```bash
 cd backend
@@ -83,7 +83,7 @@ cd backend
 
 ### 4. 启动用户端
 
-本机 H5 演示时，将 `frontend/.env.development.example` 复制为同目录的 `.env.development`，设置 `VITE_API_BASE_URL=http://127.0.0.1:8080`。真机连接时使用后端电脑的局域网地址。
+本机 H5 演示可直接启动，默认通过同源代理访问本机 8080 后端。如果已有 `.env.development`，留空其中的 `VITE_API_BASE_URL` 即可使用同源代理。部署 H5 静态页面时，将同站点的 `/api/` 和 `/uploads/` 路由接到后端。
 
 ```bash
 cd frontend
@@ -91,7 +91,7 @@ npm ci
 npm run dev:h5
 ```
 
-用户端也可以使用 HBuilderX 运行到 App、小程序或其他 uni-app 支持的平台。
+App 和小程序需在对应模式的环境文件中设置设备可访问的 `VITE_API_BASE_URL`。真机联调可从 `frontend/.env.development.example` 复制一份开发配置，填入后端电脑当前的局域网地址。
 
 ### 5. 启动管理后台
 

@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
-/** 仅在已应用 V5、具有测试用户的 MySQL 环境开启，测试记录随事务回滚。 */
+/** 仅在已应用 V16、具有测试用户的 MySQL 环境开启，测试记录随事务回滚。 */
 @EnabledIfSystemProperty(named = "tea.mysql", matches = "true")
 @SpringBootTest(properties = {
         "spring.flyway.enabled=false",
@@ -57,7 +57,8 @@ class AdminAiQueryMapperTest {
         var page = service.page(query);
         assertThat(page.total()).isOne();
         assertThat(page.list()).containsExactly(new AdminAiLogVO(row.getId(), userId, row.getRequestId(),
-                "IN_SCOPE", "BREW_GUIDE", "西湖龙井", "SUCCESS", 1, 2350L, null, null, at, at.plusSeconds(3)));
+                "IN_SCOPE", "BREW_GUIDE", "西湖龙井", "SUCCESS", 1, 2350L, null, null, at, at.plusSeconds(3),
+                "ANSWER", "CONNECT_TIMEOUT", 1200L, 500));
         assertThat(service.detail(row.getId())).isEqualTo(page.list().get(0));
     }
 
@@ -127,6 +128,7 @@ class AdminAiQueryMapperTest {
         row.setCreatedAt(time);
         row.setUpdatedAt(time);
         assertThat(writer.createLog(row)).isOne();
+        assertThat(writer.recordRetry(row.getId(), "ANSWER", "CONNECT_TIMEOUT", 1200L, 500)).isOne();
         row.setScope("IN_SCOPE");
         row.setIntent("BREW_GUIDE");
         row.setTeaName(name);

@@ -11,7 +11,7 @@
           {{ displayCity }}⌄
         </text>
         <text class="location-button" @tap="useCurrentLocation">
-          定位
+          {{ locating ? '定位中…' : '定位' }}
         </text>
       </view>
     </view>
@@ -145,7 +145,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import { onHide, onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { getWeather } from '@/api/weather.js'
 import { getRecommend } from '@/api/recommend.js'
 import { getAnalyticsPreference, updateAnalyticsPreference } from '@/api/analytics.js'
@@ -187,6 +187,8 @@ const initialized = ref(false)
 
 // 控制“省份 → 城市”选择弹窗。
 const cityPickerVisible = ref(false)
+const locating = ref(false)
+let locationAttempt = 0
 
 // 页面上显示的城市：优先显示刚刚选择的城市，不需要等待天气接口返回。
 const displayCity = computed(() => {
@@ -201,7 +203,7 @@ watch(
   () => [locationStore.city, locationStore.province, locationStore.longitude,
     locationStore.latitude, locationStore.locationSource, locationStore.coordinateSystem],
   () => {
-    if (initialized.value) {
+    if (initialized.value || locationStore.locationSource === 'MANUAL' || locationStore.locationSource === 'GPS') {
       weather.value = null
       recommendData.value = null
       loadWeather()
@@ -252,8 +254,7 @@ onLoad(async () => {
   locationStore.restore()
   await syncProfileLocation()
   await loadAnalyticsPreference()
-  await loadWeather()
-  await loadRecommend()
+  await Promise.all([loadWeather(), loadRecommend()])
   initialized.value = true
 })
 
@@ -287,9 +288,11 @@ onShow(async () => {
  * 无论成功或失败，都必须停止下拉动画。
  */
 onPullDownRefresh(async () => {
-  await loadWeather()
-  await loadRecommend()
-  uni.stopPullDownRefresh()
+  try {
+    await Promise.all([loadWeather(), loadRecommend()])
+  } finally {
+    uni.stopPullDownRefresh()
+  }
 })
 
 /*
@@ -495,10 +498,16 @@ function handleFavorite(teaId) {
   if (!recommendLoading.value) toggleFavorite(teaId)
 }
 
-/*
- * 打开“省份 → 城市”选择框。
- */
+// 离开首页或手动选城市后，不再处理之前的定位结果。
+function cancelLocationAttempt() {
+  locationAttempt++
+  locating.value = false
+}
+
+onHide(cancelLocationAttempt)
+
 function chooseCity() {
+  cancelLocationAttempt()
   cityPickerVisible.value = true
 }
 
@@ -542,23 +551,44 @@ async function selectCity(city) {
       })
     }
   }
-
-  await loadWeather()
 }
 
 /*
  * 用户主动点击“定位”时调用。
  */
 async function useCurrentLocation() {
+  if (locating.value) return
+  locating.value = true
+  const attempt = ++locationAttempt
   const session = authSessionVersion.value
+  const startRevision = locationStore.revision
+  const current = () => attempt === locationAttempt && session === authSessionVersion.value
+    && startRevision === locationStore.revision
+  let location, city, timer
   try {
-    // 向手机或浏览器请求定位权限，并取得坐标。
-    const location = await getCurrentLocation()
-
-    // “城市”保存真实行政区；“当前位置”只用作首页展示名称。
-    // H5 只能取到坐标时，保留之前已保存的真实城市，绝不把“当前位置”写入后台。
-    const city = location.city || await reverseGeocode(location.longitude, location.latitude)
-    if (session !== authSessionVersion.value) return
+    // 浏览器等待权限时也要能退出，避免定位按钮一直转圈。
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), 8000)
+    })
+    location = await Promise.race([getCurrentLocation(), timeout])
+    if (!current()) return
+    city = location.city || await Promise.race([reverseGeocode(location.longitude, location.latitude), timeout])
+    if (!city) throw new Error('city unavailable')
+  } catch (error) {
+    if (current()) uni.showModal({
+      title: '暂时无法定位',
+      content: getLocationErrorMessage(error),
+      confirmText: '选择城市',
+      cancelText: '保持原样',
+      success: ({ confirm }) => { if (confirm && current()) chooseCity() }
+    })
+    return
+  } finally {
+    clearTimeout(timer)
+    if (attempt === locationAttempt) locating.value = false
+  }
+  if (!current()) return
+  try {
     locationStore.setLocation({
       city,
       displayLabel: location.displayLabel || city,
@@ -569,11 +599,6 @@ async function useCurrentLocation() {
       locationSource: 'GPS'
     })
     const revision = locationStore.revision
-
-    // 地点已变化，重新查询天气。
-    await loadWeather()
-    await loadRecommend()
-    if (session !== authSessionVersion.value || revision !== locationStore.revision) return
 
     /*
      * 已登录用户把定位到的城市和坐标保存至资料。
@@ -591,15 +616,10 @@ async function useCurrentLocation() {
       if (session === authSessionVersion.value && revision === locationStore.revision) userStore.setProfile(updatedProfile)
     }
 
-  } catch (error) {
-    /*
-     * 用户拒绝权限、设备不支持定位、定位失败，
-     * 都不会影响当前已有城市和天气。
-     */
-    uni.showToast({
-      title: getLocationErrorMessage(error),
-      icon: 'none'
-    })
+  } catch {
+    if (session === authSessionVersion.value && attempt === locationAttempt) {
+      uni.showToast({ title: '位置保存失败，仍可查看天气', icon: 'none' })
+    }
   }
 }
 

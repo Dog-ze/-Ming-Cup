@@ -125,6 +125,21 @@ function validate() {
   return true
 }
 
+function returnAfterLogin() {
+  const url = redirect.value
+  if (url !== '/pages/ai-chat/chat') {
+    uni.switchTab({ url })
+    return
+  }
+  // 返回原来的问茶实例，保留刚才输入的游客草稿。
+  const pages = getCurrentPages()
+  if (pages[pages.length - 2]?.route === url.slice(1)) {
+    uni.navigateBack({ fail: () => uni.redirectTo({ url }) })
+  } else {
+    uni.redirectTo({ url })
+  }
+}
+
 async function submit() {
   if (loading.value || !validate()) return
   loading.value = true
@@ -151,7 +166,7 @@ async function submit() {
     await userStore.refreshProfile()
     uni.showToast({ title: registering ? '注册成功，欢迎使用' : '登录成功', icon: 'success' })
 
-    setTimeout(() => uni.switchTab({ url: redirect.value }), 500)
+    setTimeout(returnAfterLogin, 500)
   } finally {
     loading.value = false
   }

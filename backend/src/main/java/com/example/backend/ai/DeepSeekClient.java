@@ -2,6 +2,7 @@ package com.example.backend.ai;
 
 import com.example.backend.common.BizException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -18,6 +19,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 @Component
+@Slf4j
 @RequiredArgsConstructor
 public class DeepSeekClient {
     @Qualifier("deepSeekRestClient")
@@ -25,11 +27,13 @@ public class DeepSeekClient {
     private final AiProperties aiProperties;
     private final ObjectMapper objectMapper;
 
-    public String complete(String systemPrompt, String userPrompt, int maxTokens) {
+    private Map<String, Object> requestBody(String systemPrompt, String userPrompt, int maxTokens, boolean stream) {
         ensureConfigured();
-        Map<String, Object> requestBody = Map.of(
+        // 思考和正文共享 max_tokens，短分类和流式问茶都需要把额度留给正文。
+        return Map.of(
                 "model", aiProperties.getModel(),
-                "stream", false,
+                "thinking", Map.of("type", "disabled"),
+                "stream", stream,
                 "temperature", 0.2,
                 "max_tokens", maxTokens,
                 "messages", List.of(
@@ -37,7 +41,10 @@ public class DeepSeekClient {
                         Map.of("role", "user", "content", userPrompt)
                 )
         );
+    }
 
+    public String complete(String systemPrompt, String userPrompt, int maxTokens) {
+        var requestBody = requestBody(systemPrompt, userPrompt, maxTokens, false);
         try {
             Map<?, ?> response = deepSeekRestClient
                     .post()
@@ -47,15 +54,22 @@ public class DeepSeekClient {
                     .retrieve()
                     .body(Map.class);
 
-            List<?> choices = response == null ? null : (List<?>) response.get("choices");
-            if (choices == null || choices.isEmpty() || !(choices.get(0) instanceof Map<?, ?> first)) {
+            if (response == null || !(response.get("choices") instanceof List<?> choices)
+                    || choices.isEmpty() || !(choices.get(0) instanceof Map<?, ?> first)) {
+                logOutputFailure(response, "missing_choice", maxTokens);
                 throw new DeepSeekException("EMPTY_RESPONSE", "AI 服务未返回有效内容");
             }
 
-            Map<?, ?> message = (Map<?, ?>) first.get("message");
-            String content = message == null ? null : String.valueOf(message.get("content"));
-
-            if (content == null || content.isBlank() || "null".equals(content)) {
+            Object finish = first.get("finish_reason");
+            if (finish != null && !"stop".equals(finish)) {
+                var failure = DeepSeekException.incomplete(finish);
+                logOutputFailure(response, failure.finishReason, maxTokens);
+                throw failure;
+            }
+            if (!(first.get("message") instanceof Map<?, ?> message)
+                    || !(message.get("content") instanceof String content)
+                    || content.isBlank() || "null".equals(content.trim())) {
+                logOutputFailure(response, finish == null ? "missing_reason" : "stop", maxTokens);
                 throw new DeepSeekException("EMPTY_RESPONSE", "AI 服务未返回有效内容");
             }
 
@@ -67,19 +81,17 @@ public class DeepSeekClient {
         }
     }
 
+    private void logOutputFailure(Map<?, ?> response, String reason, int limit) {
+        Map<?, ?> usage = response != null && response.get("usage") instanceof Map<?, ?> data ? data : Map.of();
+        Map<?, ?> details = usage.get("completion_tokens_details") instanceof Map<?, ?> data ? data : Map.of();
+        log.warn("AI_OUTPUT_FAILURE finish_reason={} max_tokens={} completion_tokens={} reasoning_tokens={}",
+                reason, limit, usage.get("completion_tokens") instanceof Number total ? total.longValue() : null,
+                details.get("reasoning_tokens") instanceof Number reasoning ? reasoning.longValue() : null);
+    }
+
     /** 将 DeepSeek 返回的 SSE 文本增量交给调用方，不在这里保留完整回答。 */
     public void stream(String systemPrompt, String userPrompt, int maxTokens, Consumer<String> onDelta) {
-        ensureConfigured();
-        Map<String, Object> requestBody = Map.of(
-                "model", aiProperties.getModel(),
-                "stream", true,
-                "temperature", 0.2,
-                "max_tokens", maxTokens,
-                "messages", List.of(
-                        Map.of("role", "system", "content", systemPrompt),
-                        Map.of("role", "user", "content", userPrompt)
-                )
-        );
+        var requestBody = requestBody(systemPrompt, userPrompt, maxTokens, true);
 
         try {
             deepSeekRestClient.post()

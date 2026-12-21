@@ -116,7 +116,16 @@ public class AiQuestionLogService {
         }
     }
 
-    private static String errorCode(RuntimeException error) {
+    void retried(Ticket ticket, AiChatRetry.RetryInfo info) {
+        submit(ticket, "RETRY", () -> {
+            if (ticket.id == null) return;
+            if (mapper.recordRetry(ticket.id, info.stage().name(), info.reason(), info.elapsedMs(), info.delayMs()) != 1) {
+                LOG.warn("AI_QUESTION_LOG_UPDATE_SKIPPED requestId={} action=RETRY", ticket.requestId);
+            }
+        });
+    }
+
+    static String errorCode(RuntimeException error) {
         if (error instanceof DeepSeekException upstream) {
             if ("UPSTREAM_HTTP".equals(upstream.reason) && upstream.httpStatus.matches("[0-9]{3}")) {
                 return "UPSTREAM_HTTP_" + upstream.httpStatus;

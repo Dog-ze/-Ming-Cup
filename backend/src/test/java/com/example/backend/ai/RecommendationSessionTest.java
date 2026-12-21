@@ -34,6 +34,19 @@ class RecommendationSessionTest {
         }
         assertNull(state.direct("除了金骏眉，还有其他符合刚才需求的茶吗？改成绿茶"));
     }
+
+    @Test void excludesBothKindsOfHistoryAcrossCommonPhrasings() {
+        var start = State.start(9L, List.of());
+        for (String question : List.of("有没有我没收藏或记录过的？", "还有没有我未记录或收藏过的茶叶？",
+                "请给我推荐一些我没收藏过也没记录过的茶叶")) {
+            var plan = start.direct(question);
+            assertNotNull(plan, question);
+            assertEquals(FavoriteMode.EXCLUDE_EVER, plan.state().filter().favorite(), question);
+            assertTrue(plan.state().filter().untried(), question);
+        }
+        assertNull(start.direct("推荐一些我没收藏或记录过的茶，预算100元"));
+        assertNull(start.direct("有没有我收藏或记录过的茶？"));
+    }
     @Test void alternativeReleasesOnlyThePreviousNameAndAcceptsNewExplicitName() {
         var base = new Result(Scope.IN_SCOPE, Intent.RECOMMEND, "祁门红茶", "换成祁门红茶", 1,
                 FavoriteMode.NONE, RecommendationAction.ALTERNATIVE, null, null);
@@ -101,7 +114,38 @@ class RecommendationSessionTest {
             "requiredCategory":null,"requiredStrength":null},"delta":{"category":"适中"}}
             """;
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(bad);
-        assertThrows(DeepSeekException.class,()->classifier.changes("口味调到适中",List.of(),true));
+        var plan = state.resolve(classifier.changes("口味调到适中", List.of(), true));
+        assertTrue(plan.clarify());
+        assertTrue(plan.clarification().contains("茶类"));
+        assertEquals(original, plan.state().filter());
+    }
+    @Test void someTeasIsValidCountEvidenceAlongsideOtherRequirements() {
+        var client = mock(DeepSeekClient.class);
+        var classifier = new TeaQuestionClassifier(client, new JsonMapper());
+        when(client.complete(anyString(), anyString(), anyInt())).thenReturn("""
+                {"base":{"scope":"IN_SCOPE","intent":"RECOMMEND","teaName":null,"query":"推荐适合我的茶，预算100元",
+                "recommendCount":3,"favoriteMode":"NONE","recommendationAction":"NEW",
+                "requiredCategory":null,"requiredStrength":null},"delta":{"count":"一些","soft":"预算100元"}}
+                """);
+
+        var change = classifier.changes("推荐一些适合我的茶叶，预算100元", List.of(), false);
+        var filter = State.start(9, List.of()).resolve(change).state().filter();
+
+        assertEquals(3, filter.count());
+        assertEquals(List.of("预算100元"), filter.soft());
+    }
+    @Test void someInATasteDescriptionDoesNotOverrideAnExplicitCount() {
+        var client = mock(DeepSeekClient.class);
+        var classifier = new TeaQuestionClassifier(client, new JsonMapper());
+        when(client.complete(anyString(), anyString(), anyInt())).thenReturn("""
+                {"base":{"scope":"IN_SCOPE","intent":"RECOMMEND","teaName":null,"query":"推荐两款不那么苦的茶叶",
+                "recommendCount":2,"favoriteMode":"NONE","recommendationAction":"NEW",
+                "requiredCategory":null,"requiredStrength":null},"delta":{"count":"两款","soft":"苦味少一些"}}
+                """);
+
+        var change = classifier.changes("推荐两款苦味少一些的茶叶", List.of(), false);
+
+        assertEquals(2, change.base().recommendCount());
     }
     @Test void otherCategoryIsConcreteAndRetainsOtherConstraints() {
         var options=original.diagnose(true,f->"青茶".equals(f.category()));
@@ -134,11 +178,11 @@ class RecommendationSessionTest {
             """;
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(json);
         for (String q : List.of("不要龙井","不想喝龙井","龙井不要","龙井我不想喝","龙井我也不推荐"))
-            assertThrows(DeepSeekException.class,()->classifier.changes(q,List.of(),true));
+            assertTrue(state.resolve(classifier.changes(q, List.of(), true)).clarify());
         assertDoesNotThrow(()->classifier.changes("指定龙井",List.of(),true));
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(json.replace("include","exclude"));
         assertDoesNotThrow(()->classifier.changes("不要龙井",List.of(),true));
-        assertThrows(DeepSeekException.class,()->classifier.changes("指定龙井",List.of(),true));
+        assertTrue(state.resolve(classifier.changes("指定龙井", List.of(), true)).clarify());
 
         String favorite="""
             {"base":{"scope":"IN_SCOPE","intent":"RECOMMEND","teaName":null,"query":"推荐",
@@ -146,18 +190,18 @@ class RecommendationSessionTest {
             "requiredCategory":null,"requiredStrength":null},"delta":{"favorite":"已收藏"}}
             """;
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(favorite);
-        assertThrows(DeepSeekException.class,()->classifier.changes("不要已收藏的茶",List.of(),true));
-        assertThrows(DeepSeekException.class,()->classifier.changes("不要只推荐已收藏的茶",List.of(),true));
+        assertEquals(FavoriteMode.EXCLUDE_CURRENT, classifier.changes("不要已收藏的茶", List.of(), true).base().favoriteMode());
+        assertTrue(state.resolve(classifier.changes("不要只推荐已收藏的茶", List.of(), true)).clarify());
         assertDoesNotThrow(()->classifier.changes("只推荐已收藏的茶",List.of(),true));
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(favorite.replace("已收藏","收藏"));
         assertDoesNotThrow(()->classifier.changes("推荐我收藏的茶",List.of(),true));
-        assertThrows(DeepSeekException.class,()->classifier.changes("推荐我收藏的茶我不想喝",List.of(),true));
+        assertEquals(FavoriteMode.EXCLUDE_CURRENT, classifier.changes("推荐我收藏的茶我不想喝", List.of(), true).base().favoriteMode());
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(favorite.replace("ONLY_CURRENT","EXCLUDE_CURRENT"));
         assertDoesNotThrow(()->classifier.changes("不要已收藏的茶",List.of(),true));
-        assertThrows(DeepSeekException.class,()->classifier.changes("只推荐已收藏的茶",List.of(),true));
+        assertEquals(FavoriteMode.ONLY_CURRENT, classifier.changes("只推荐已收藏的茶", List.of(), true).base().favoriteMode());
     }
 
-    @Test void explicitCountMustExistBeforeDefaultNormalization() {
+    @Test void derivesCountFromEvidenceWhenModelOmitsOrMisstatesTheValue() {
         var client=mock(DeepSeekClient.class);
         var classifier=new TeaQuestionClassifier(client,new JsonMapper());
         String json="""
@@ -166,9 +210,9 @@ class RecommendationSessionTest {
             "requiredCategory":null,"requiredStrength":null},"delta":{"count":"一款"}}
             """;
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(json);
-        assertThrows(DeepSeekException.class,()->classifier.changes("推荐一款",List.of(),true));
+        assertEquals(1, classifier.changes("推荐一款", List.of(), true).base().recommendCount());
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(json.replace("Count\":null","Count\":0"));
-        assertThrows(DeepSeekException.class,()->classifier.changes("推荐一款",List.of(),true));
+        assertEquals(1, classifier.changes("推荐一款", List.of(), true).base().recommendCount());
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(json.replace("Count\":null","Count\":1"));
         assertEquals(1,classifier.changes("推荐一款",List.of(),true).base().recommendCount());
     }
@@ -183,8 +227,8 @@ class RecommendationSessionTest {
             """;
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(category);
         assertDoesNotThrow(()->classifier.changes("推荐绿茶",List.of(),true));
-        assertThrows(DeepSeekException.class,()->classifier.changes("不要绿茶",List.of(),true));
-        assertThrows(DeepSeekException.class,()->classifier.changes("绿茶我不想喝",List.of(),true));
+        assertTrue(state.resolve(classifier.changes("不要绿茶", List.of(), true)).clarify());
+        assertTrue(state.resolve(classifier.changes("绿茶我不想喝", List.of(), true)).clarify());
         String strength="""
             {"base":{"scope":"IN_SCOPE","intent":"RECOMMEND","teaName":null,"query":"推荐",
             "recommendCount":null,"favoriteMode":"NONE","recommendationAction":"REFINE",
@@ -192,8 +236,8 @@ class RecommendationSessionTest {
             """;
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(strength);
         assertDoesNotThrow(()->classifier.changes("选择浓厚",List.of(),true));
-        assertThrows(DeepSeekException.class,()->classifier.changes("不要浓厚",List.of(),true));
-        assertThrows(DeepSeekException.class,()->classifier.changes("不太浓厚",List.of(),true));
+        assertTrue(state.resolve(classifier.changes("不要浓厚", List.of(), true)).clarify());
+        assertTrue(state.resolve(classifier.changes("不太浓厚", List.of(), true)).clarify());
     }
     @Test void quantityEvidenceMustCoverEntireNumber() {
         var client=mock(DeepSeekClient.class);
@@ -204,11 +248,11 @@ class RecommendationSessionTest {
             "requiredCategory":null,"requiredStrength":null},"delta":{"count":"二款"}}
             """;
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(count);
-        assertThrows(DeepSeekException.class,()->classifier.changes("推荐十二款",List.of(),true));
-        assertThrows(DeepSeekException.class,()->classifier.changes("推荐二十款",List.of(),true));
+        assertTrue(state.resolve(classifier.changes("推荐十二款", List.of(), true)).clarify());
+        assertTrue(state.resolve(classifier.changes("推荐二十款", List.of(), true)).clarify());
         assertEquals(2,classifier.changes("推荐二款",List.of(),true).base().recommendCount());
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(count.replace("二款","2款"));
-        assertThrows(DeepSeekException.class,()->classifier.changes("推荐12款",List.of(),true));
+        assertTrue(state.resolve(classifier.changes("推荐12款", List.of(), true)).clarify());
         when(client.complete(anyString(),anyString(),anyInt())).thenReturn(count.replace("二款","十二款").replace("Count\":2","Count\":12"));
         assertEquals(3,classifier.changes("推荐十二款",List.of(),true).base().recommendCount());
     }
@@ -238,7 +282,72 @@ class RecommendationSessionTest {
         assertEquals("浓厚",f.strength());
         assertEquals("铁观音",f.name());
         assertEquals("花草",com.example.backend.enums.TeaCategory.normalize("花茶"));
-        assertThrows(RuntimeException.class,()->classifier.changes("改为适中",List.of(),true));
+        assertTrue(state.resolve(classifier.changes("改为适中", List.of(), true)).clarify());
+    }
+
+    @Test void minimalFencedClassificationComposesGroundedFieldsWithoutDuplicateValues() {
+        var client = mock(DeepSeekClient.class);
+        var classifier = new TeaQuestionClassifier(client, new JsonMapper());
+        when(client.complete(anyString(), anyString(), anyInt())).thenReturn("""
+                ```json
+                {"base":{"scope":"IN_SCOPE","intent":"RECOMMEND"},
+                 "delta":{"favorite":"从未收藏过","untried":"没记录过","category":"乌龙茶",
+                          "count":"两款","soft":["有花香","不太苦"],"metadata":true}}
+                ```
+                """);
+        var change = classifier.changes("能给我选两款乌龙茶吗？从未收藏过、没记录过，要有花香，不太苦", List.of(), false);
+        var plan = State.start(9, List.of()).resolve(change);
+
+        assertFalse(plan.clarify());
+        assertEquals(new Filter("青茶", null, FavoriteMode.EXCLUDE_EVER, false, false, null, List.of(),
+                List.of("有花香", "不太苦"), 2, true), plan.state().filter());
+    }
+
+    @Test void clarificationKeepsConfirmedFieldsAndAsksOnlyAboutTheUnresolvedField() {
+        var client = mock(DeepSeekClient.class);
+        var classifier = new TeaQuestionClassifier(client, new JsonMapper());
+        when(client.complete(anyString(), anyString(), anyInt())).thenReturn("""
+                {"base":{"scope":"IN_SCOPE","intent":"RECOMMEND"},
+                 "delta":{"category":"绿茶","strength":"浓厚","favorite":"允许已收藏"}}
+                """);
+
+        var change = classifier.changes("换成绿茶，清淡或浓厚都在考虑", List.of(), true);
+        var plan = state.resolve(change);
+
+        assertTrue(plan.clarify());
+        assertEquals("绿茶", plan.state().filter().category());
+        assertEquals(original.favorite(), plan.state().filter().favorite());
+        assertTrue(plan.clarification().contains("收藏范围"));
+    }
+
+    @Test void recognizesCatalogCategoryWhenExtractorLabelsItAsATeaName() {
+        var client = mock(DeepSeekClient.class);
+        var classifier = new TeaQuestionClassifier(client, new JsonMapper());
+        when(client.complete(anyString(), anyString(), anyInt())).thenReturn("""
+                {"base":{"scope":"IN_SCOPE","intent":"RECOMMEND","recommendationAction":"REFINE"},
+                 "delta":{"include":"绿茶","clearName":"改到绿茶"}}
+                """);
+
+        var plan = State.start(9L, List.of()).update(Filter.empty(), List.of(), List.of())
+                .resolve(classifier.changes("能不能把范围改到绿茶？", List.of(), true));
+
+        assertFalse(plan.clarify());
+        assertEquals("绿茶", plan.state().filter().category());
+        assertNull(plan.state().filter().name());
+    }
+
+    @Test void retainingAnExistingFieldDoesNotRequireReenteringItsValue() {
+        var client = mock(DeepSeekClient.class);
+        var classifier = new TeaQuestionClassifier(client, new JsonMapper());
+        when(client.complete(anyString(), anyString(), anyInt())).thenReturn("""
+                {"base":{"scope":"IN_SCOPE","intent":"RECOMMEND"},
+                 "delta":{"category":"原来的茶类","untried":"品茶记录里有的"},"clarify":["category"]}
+                """);
+        var plan = state.resolve(classifier.changes("沿用原来的茶类，避开品茶记录里有的", List.of(), true));
+        assertFalse(plan.clarify());
+        assertEquals(original.category(), plan.state().filter().category());
+        assertEquals(original.strength(), plan.state().filter().strength());
+        assertTrue(plan.state().filter().untried());
     }
 }
 

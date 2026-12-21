@@ -160,6 +160,7 @@ public class AiChatService {
             throw exception;
         }
         var ticket = questionLogs.start(userId, requestId, startedNanos);
+        retry.onRetry(info -> questionLogs.retried(ticket, info));
         final boolean[] deliveryStarted = {false};
         Consumer<String> delivery = content -> {
             if (!deliveryStarted[0]) {
@@ -488,7 +489,8 @@ public class AiChatService {
         var state = plan.state();
         if (plan.clarify()) {
             String choices = state.options().stream().map(RecommendationSession.Option::label).collect(Collectors.joining("、"));
-            out.accept(choices.isBlank()?"请具体说明想推荐什么茶或想修改哪个条件。":"请只选一个调整方案："+choices+"。");
+            out.accept(plan.clarification() != null ? plan.clarification()
+                    : choices.isBlank() ? "请具体说明想推荐什么茶或想修改哪个条件。" : "请只选一个调整方案：" + choices + "。");
             return new Outcome(new AnswerResult(AiQuestionStatus.CLARIFICATION),state);
         }
         trace.stage(Stage.CONTEXT);
@@ -500,6 +502,7 @@ public class AiChatService {
         var banned = new java.util.LinkedHashSet<Long>();
         filter.omitted().forEach(name -> banned.addAll(teaIds(name)));
         banned.addAll(teaIds(plan.excludedTeaName()));
+        if (filter.untried()) banned.addAll(teaMapper.findRecordedTeaIds(userId));
         Questionnaire questionnaire=questionnaireMapper.selectOne(new LambdaQueryWrapper<Questionnaire>()
                 .eq(Questionnaire::getUserId,userId));
         boolean supports=Boolean.TRUE.equals(request.supportsSources());
@@ -539,7 +542,7 @@ public class AiChatService {
         var ratings=ratingProfile(userId);
         var evidence=ratings.evidenceFor(available);
         var sources=supports?answerSourceBuilder.build(available,questionnaire!=null,weather,
-                hasFavorites || filter.favorite()!=FavoriteMode.NONE,!evidence.isEmpty()):List.<AiAnswerSource>of();
+                hasFavorites || filter.favorite()!=FavoriteMode.NONE,filter.untried() || !evidence.isEmpty()):List.<AiAnswerSource>of();
         var selected=List.<Tea>of();
         if (!available.isEmpty()) {
             var feedback=getRecommendFeedback(userId,available);
@@ -553,6 +556,7 @@ public class AiChatService {
                     +"\n候选ID及名称："+objectMapper.writeValueAsString(names)+"\n收藏偏好："+favorites
                     +ratingPrompt(evidence)+feedbackPrompt(feedback);
             String rules=AiAnswerPromptBuilder.continuationSelection(max)
+                    +(filter.untried() ? "已排除本人品茶记录中的茶，请从剩余候选中选择。" : "")
                     +"仅以当前条件为准。香型、苦涩、相似性等要求必须有资料支持，无法确认则返回空数组。"
                     +(evidence.isEmpty()?"":AiAnswerPromptBuilder.TEA_RATING_RULES)
                     +(feedback.isEmpty()?"":AiAnswerPromptBuilder.RECOMMEND_FEEDBACK_RULES);
@@ -584,7 +588,13 @@ public class AiChatService {
         var cards=Boolean.TRUE.equals(request.supportsRecommendCards())?
                 selected.stream().map(this::toTeaCard).toList():List.<AiChatTeaCard>of();
         trace.stage(Stage.DELIVERY);
-        out.accept("根据当前要求，推荐：\n"+selected.stream().map(t->formatTeaCatalogItem(t)+ratings.positiveReason(t))
+        String intro = "根据当前要求，推荐：\n";
+        if (filter.untried()) {
+            intro = filter.favorite() == FavoriteMode.EXCLUDE_EVER
+                    ? "以下茶叶未被你收藏过，也未出现在你的品茶记录中：\n"
+                    : "以下茶叶未出现在你的品茶记录中：\n";
+        }
+        out.accept(intro+selected.stream().map(t->formatTeaCatalogItem(t)+ratings.positiveReason(t))
                 .collect(Collectors.joining("\n")));
         return new Outcome(new AnswerResult(AiQuestionStatus.SUCCESS,null,cards,sources),next);
     }

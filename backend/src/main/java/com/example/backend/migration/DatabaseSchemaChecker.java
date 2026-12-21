@@ -23,7 +23,7 @@ import javax.sql.DataSource;
 public class DatabaseSchemaChecker implements InitializingBean {
 
     private static final Logger log = LoggerFactory.getLogger(DatabaseSchemaChecker.class);
-    private static final MigrationVersion REQUIRED_VERSION = MigrationVersion.fromVersion("15");
+    private static final MigrationVersion REQUIRED_VERSION = MigrationVersion.fromVersion("16");
 
     private final JdbcTemplate jdbc;
     private final Flyway flyway;

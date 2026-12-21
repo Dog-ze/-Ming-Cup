@@ -189,20 +189,21 @@ public class RecommendService {
     }
 
     /**
-     * 从茶叶标签 JSON 数组中判断是否包含指定中文标签。
-     * 标签格式错误时按未命中处理，避免单条脏数据导致整个推荐接口失败。
-     *
-     * @param jsonArray 茶叶表中的 JSON 标签字符串
-     * @param expected 需要匹配的中文标签
-     * @return 标签存在时返回 true
+     * 推荐排序和展示共用茶库标签，忽略空值、重复项和无效 JSON。
      */
-    private boolean containsTag(String jsonArray, String expected) {
+    private List<String> readTags(String jsonArray) {
+        if (jsonArray == null || jsonArray.isBlank()) return List.of();
         try {
-            return objectMapper.readValue(jsonArray, new TypeReference<List<String>>() { })
-                    .contains(expected);
+            List<String> tags = objectMapper.readValue(jsonArray, new TypeReference<List<String>>() { });
+            return tags == null ? List.of() : tags.stream()
+                    .filter(tag -> tag != null && !tag.isBlank()).distinct().toList();
         } catch (JacksonException exception) {
-            return false;
+            return List.of();
         }
+    }
+
+    private boolean containsTag(String jsonArray, String expected) {
+        return readTags(jsonArray).contains(expected);
     }
 
     /**
@@ -219,13 +220,22 @@ public class RecommendService {
     private String buildReason(Tea tea, WeatherResponse weather, Questionnaire questionnaire,
                                ScoreDetail detail, boolean weatherReliable) {
         List<String> parts = new ArrayList<>();
-        if (weatherReliable) {
+        List<String> flavors = readTags(tea.getFlavorTags()).stream().limit(3).toList();
+        if (!flavors.isEmpty()) parts.add("风味：" + String.join("、", flavors));
+        if (tea.getBrewTemp() != null && tea.getBrewTemp() > 0 && tea.getBrewTemp() <= 100) {
+            String brew = "建议用" + tea.getBrewTemp() + "℃水冲泡";
+            if (tea.getBrewTime() != null && tea.getBrewTime() > 0) {
+                brew += "，浸泡" + tea.getBrewTime() + "秒";
+            }
+            parts.add(brew);
+        }
+        if (!weatherReliable) {
+            parts.add("暂未获取到可靠天气");
+        } else if (parts.isEmpty()) {
             parts.add("今天" + weather.city() + " " + weather.temperature() + "°C、湿度 "
                     + weather.humidity() + "%" + "，天气" + climateLabel(weather.climateTag()));
-        } else {
-            parts.add(questionnaire == null
-                    ? "暂未获取到可靠天气，先为你推荐"
-                    : "暂未获取到可靠天气，先根据你的饮茶偏好推荐");
+        } else if (weatherScore(tea, weather.climateTag()) > 0) {
+            parts.add("天气" + climateLabel(weather.climateTag()) + "，适合喝" + tea.getCategory());
         }
 
         if (questionnaire != null && detail.flavorMatched()) {
@@ -234,7 +244,7 @@ public class RecommendService {
         if (questionnaire != null && detail.purposeMatched()) {
             parts.add("适合你这次想要" + TeaPurpose.fromCode(questionnaire.getPurpose()).getLabel());
         }
-        return String.join("；", parts) + "，因此推荐" + tea.getName() + "。";
+        return String.join("；", parts) + "。";
     }
 
     /**

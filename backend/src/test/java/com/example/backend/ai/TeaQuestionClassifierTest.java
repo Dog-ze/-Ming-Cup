@@ -18,6 +18,21 @@ class TeaQuestionClassifierTest {
             {"scope":"IN_SCOPE","intent":"BREW_GUIDE","teaName":"西湖龙井","query":"西湖龙井用多少度的水？"}
             """;
 
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "给我推荐一下适合我的茶叶,1", "推荐一些适合我的茶叶,3"})
+    void clearPersonalizedRecommendationDoesNotDependOnModelClassification(String question, int count) {
+        when(client.complete(anyString(), anyString(), anyInt())).thenReturn("{}");
+
+        var result = classifier.classify(question, List.of());
+
+        assertThat(result.scope()).isEqualTo(TeaQuestionClassifier.Scope.IN_SCOPE);
+        assertThat(result.intent()).isEqualTo(TeaQuestionClassifier.Intent.RECOMMEND);
+        assertThat(result.recommendCount()).isEqualTo(count);
+        assertThat(result.query()).isEqualTo(question);
+        verifyNoInteractions(client);
+    }
+
     @Test void alternativeKeepsExplicitPreviousFavoriteConstraintEvenIfModelOmitsIt() {
         when(client.complete(anyString(), anyString(), anyInt())).thenReturn("""
                 {"scope":"IN_SCOPE","intent":"RECOMMEND","teaName":null,"query":"推荐其他茶叶","recommendCount":1,"favoriteMode":"NONE","recommendationAction":"ALTERNATIVE","requiredCategory":null,"requiredStrength":null}

@@ -9,10 +9,19 @@
 
     <scroll-view class="message-list" :scroll-y="messages.length > 1" :scroll-into-view="scrollTarget">
       <view v-for="(message, index) in messages" :id="`message-${message.id}`" :key="message.id" class="message-row" :class="message.role">
-        <view class="message-bubble" :class="{ 'error-bubble': message.errorCode }">
+        <view class="message-bubble" :class="{ 'error-bubble': message.errorCode, 'waiting-bubble': message.pending && !message.content }">
           <AiBrewCard v-if="message.role === 'assistant' && message.brewCard && !message.pending && !message.errorCode"
                       :card="message.brewCard" :message-id="message.id" />
-          <text class="message-content">{{ message.content || (message.role === 'assistant' && sending ? '正在思考…' : '') }}</text>
+          <text v-if="message.content" class="message-content">{{ message.content }}</text>
+          <view v-if="message.pending" class="reply-status">
+            <view class="tea-cup" aria-hidden="true">
+              <view class="steam"></view>
+              <view class="steam"></view>
+            </view>
+            <text aria-live="polite">{{ message.content ? '正在回复' : slowReply ? '仍在思考' : '正在思考' }}</text>
+            <button v-if="sending" class="stop-button" hover-class="stop-pressed" @tap="stopWaiting">停止等待</button>
+          </view>
+          <text v-if="message.pending && !message.content && slowReply" class="wait-note">这次需要一点时间，停止后会保留问题。</text>
           <view
             v-if="message.role === 'assistant' && !message.errorCode && !message.pending && message.recommendCards?.length"
             class="recommend-cards"
@@ -63,7 +72,7 @@
         auto-height
       />
       <button class="send-button" :disabled="sending || pendingFeedbackId !== null || !draft.trim()" @tap="sendQuestion">
-        {{ sending ? '生成中' : '发送' }}
+        {{ sending ? '生成中' : userStore.isLoggedIn ? '发送' : '去登录' }}
       </button>
     </view>
     <TeaDetailPopup :visible="detailTea !== null" :tea="detailTea" @close="closeTeaDetail" />
@@ -115,6 +124,14 @@ async function loadChatCost() {
   }
 }
 const sending = ref(false)
+const slowReply = ref(false)
+let loginFromDraft = false
+watch(sending, (pending, _, onCleanup) => {
+  slowReply.value = false
+  if (!pending) return
+  const timer = setTimeout(() => { slowReply.value = true }, 8000)
+  onCleanup(() => clearTimeout(timer))
+}, { flush: 'sync' })
 const scrollTarget = ref('')
 const detailTea = ref(null)
 const initialMessage = {
@@ -158,6 +175,7 @@ onLoad(() => {
 onShow(() => {
   brewTimer.show()
   loadFavoriteStatus()
+  loginFromDraft = false
   loadChatCost()
   loadFeedbackStatus()
   if (conversationDate !== new Date().toDateString()) expireChatAtMidnight()
@@ -170,7 +188,8 @@ watch(authSessionVersion, () => {
   activeRequest?.abort()
   activeRequest = null
   sending.value = false
-  draft.value = ''
+  if (!loginFromDraft || !authToken.value) draft.value = ''
+  loginFromDraft = false
   brewTimer.clear()
   clearAiChatSession()
   detailTea.value = null
@@ -263,12 +282,22 @@ function retryOptions(previous, question) {
   return options.some(item => item.question === question) ? options : []
 }
 
+function stopWaiting() {
+  if (!sending.value || !activeRequest) return
+  // abort 会同步通知错误处理器，由它统一完成本轮清理。
+  activeRequest.abort(true)
+}
+
 function sendQuestion() {
   const question = draft.value.trim()
   if (!question || sending.value || pendingFeedbackId.value !== null) return
   if (leaving || leaveConfirmed) return
   if (!userStore.isLoggedIn) {
-    uni.navigateTo({ url: '/pages/login/login?redirect=%2Fpages%2Fai-chat%2Fchat' })
+    loginFromDraft = true
+    uni.navigateTo({
+      url: '/pages/login/login?redirect=%2Fpages%2Fai-chat%2Fchat',
+      fail: () => { loginFromDraft = false }
+    })
     return
   }
 
@@ -378,6 +407,9 @@ function sendQuestion() {
       }
       assistantMessage.errorCode = code
       assistantMessage.content = message
+      if (['WAIT_CANCELLED', 'NETWORK_ERROR', 'CONNECT_TIMEOUT', 'READ_TIMEOUT', 'STREAM_INTERRUPTED', 'AI_BUSY', 'SERVICE_UNAVAILABLE'].includes(code)) {
+        draft.value = question
+      }
       finish()
     },
     onSettlementUnconfirmed() {
@@ -621,6 +653,75 @@ function fillBrewQuestion(card) {
 }
 .assistant .message-bubble { color: #405247; background: #ffffff; box-shadow: 0 8rpx 24rpx rgba(38, 52, 45, .06); }
 .user .message-bubble { color: #ffffff; background: #175b43; }
+.waiting-bubble { padding: 12rpx 14rpx 12rpx 24rpx; }
+.reply-status {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  color: #285b46;
+  font-size: 26rpx;
+  white-space: nowrap;
+}
+.message-content + .reply-status { margin-top: 16rpx; }
+.tea-cup {
+  position: relative;
+  width: 36rpx;
+  height: 18rpx;
+  margin-top: 14rpx;
+  border-radius: 3rpx 3rpx 18rpx 18rpx;
+  background: #347458;
+}
+.tea-cup::after {
+  content: '';
+  position: absolute;
+  left: 9rpx;
+  bottom: -4rpx;
+  width: 18rpx;
+  height: 4rpx;
+  border-radius: 2rpx;
+  background: inherit;
+}
+.steam {
+  position: absolute;
+  bottom: 23rpx;
+  left: 11rpx;
+  width: 4rpx;
+  height: 11rpx;
+  border-radius: 4rpx;
+  background: #65977c;
+  animation: tea-steam 1.8s ease-in-out infinite;
+}
+.steam + .steam { left: 21rpx; animation-delay: -.9s; }
+@keyframes tea-steam {
+  0%, 100% { opacity: .35; transform: translateY(2rpx); }
+  50% { opacity: 1; transform: translateY(-4rpx); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .steam { animation: none; }
+}
+.stop-button {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin: 0 0 0 10rpx;
+  padding: 0 20rpx;
+  border-radius: 32rpx;
+  background: #edf5ef;
+  color: #286048;
+  font-size: 24rpx;
+  line-height: 64rpx;
+}
+.stop-button::before {
+  content: '';
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 3rpx;
+  background: currentColor;
+}
+.stop-button::after { border: 0; }
+.stop-button:active, .stop-pressed { background: #d9ebdf; }
+.stop-button:focus-visible { outline: 2px solid #175b43; }
+.wait-note { margin: 6rpx 10rpx 8rpx 0; color: #587064; font-size: 24rpx; }
 .assistant .error-bubble {
   background: #fff8ed;
   border: 1rpx solid #efdfc8;

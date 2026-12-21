@@ -34,6 +34,7 @@ const colors = {
 }
 
 const reasons = {
+  OUTPUT_TOKEN_LIMIT: '达到输出 Token 上限，回答被截断',
   CONNECT_TIMEOUT: 'AI 连接超时', READ_TIMEOUT: 'AI 响应超时', DNS_ERROR: '域名解析异常',
   TLS_ERROR: '安全连接异常', CONNECT_ERROR: 'AI 服务连接失败', INVALID_RESPONSE: 'AI 响应格式错误',
   INVALID_CLASSIFICATION: 'AI 分类格式错误', EMPTY_RESPONSE: 'AI 返回内容为空',

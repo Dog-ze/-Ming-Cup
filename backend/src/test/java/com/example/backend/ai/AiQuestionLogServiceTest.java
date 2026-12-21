@@ -44,6 +44,19 @@ class AiQuestionLogServiceTest {
     }
 
     @Test
+    void actualRetryIsWrittenBeforeFinalStatus() {
+        when(mapper.recordRetry(100L, "ANSWER", "CONNECT_TIMEOUT", 5060L, 500)).thenReturn(1);
+        var ticket = logs.start(8L, "retry", System.nanoTime());
+        logs.retried(ticket, new AiChatRetry.RetryInfo(AiFailureLog.Stage.ANSWER, "CONNECT_TIMEOUT", 5060L, 500));
+        logs.finish(ticket, result, AiQuestionStatus.SUCCESS, 1);
+        logs.shutdown();
+        var order = inOrder(mapper);
+        order.verify(mapper).createLog(any());
+        order.verify(mapper).recordRetry(100L, "ANSWER", "CONNECT_TIMEOUT", 5060L, 500);
+        order.verify(mapper).updateProgress(argThat(row -> row.getErrorCode() == null && row.getRetryCount() == 1));
+    }
+
+    @Test
     void snapshotsAreOrderedAndDoNotIncludeQuestionText() {
         var ticket = logs.start(8L, "one", System.nanoTime() - TimeUnit.SECONDS.toNanos(2));
         logs.classified(ticket, result, 0);

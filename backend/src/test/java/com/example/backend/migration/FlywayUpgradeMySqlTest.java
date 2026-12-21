@@ -61,7 +61,7 @@ class FlywayUpgradeMySqlTest {
     void emptyDatabaseMigratesBeforeSpringRunsSchemaCheck() {
         app(true).run(context -> {
             assertThat(context).hasNotFailed().hasSingleBean(DatabaseSchemaChecker.class);
-            assertThat(successfulVersions()).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15");
+            assertThat(successfulVersions()).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16");
             assertThat(db.queryForObject("""
                     SELECT type FROM flyway_schema_history WHERE version = '1'
                     """, String.class)).isEqualTo("SQL");
@@ -81,14 +81,14 @@ class FlywayUpgradeMySqlTest {
         var favorites = db.queryForList("SELECT * FROM user_tea_favorite ORDER BY id");
         var points = db.queryForList("SELECT * FROM user_point_transaction ORDER BY id");
 
-        assertThat(flyway("latest").migrate().migrationsExecuted).isEqualTo(8);
+        assertThat(flyway("latest").migrate().migrationsExecuted).isEqualTo(9);
         assertThat(db.queryForObject("SELECT username FROM `user` WHERE id = 1", String.class)).isEqualTo("fixture");
         assertThat(db.queryForObject("SELECT balance FROM user_point_account WHERE user_id = 1", Integer.class))
                 .isEqualTo(25);
         assertThat(db.queryForList("SELECT * FROM user_point_transaction ORDER BY id")).isEqualTo(points);
         assertThat(db.queryForList("SELECT * FROM user_tea_favorite ORDER BY id")).isEqualTo(favorites);
         assertThat(db.queryForObject("SELECT confirmed_city_code FROM `user` WHERE id = 1", String.class)).isNull();
-        assertThat(successfulVersions()).endsWith("8", "9", "10", "11", "12", "13", "14", "15");
+        assertThat(successfulVersions()).endsWith("8", "9", "10", "11", "12", "13", "14", "15", "16");
         checker().afterPropertiesSet();
     }
 
@@ -101,7 +101,7 @@ class FlywayUpgradeMySqlTest {
 
         app(true).withPropertyValues("spring.flyway.baseline-on-migrate=true", "spring.flyway.baseline-version=1")
                 .run(context -> assertThat(context).hasNotFailed().hasSingleBean(DatabaseSchemaChecker.class));
-        assertThat(successfulVersions()).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15");
+        assertThat(successfulVersions()).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16");
         assertThat(db.queryForObject("""
                 SELECT type FROM flyway_schema_history WHERE version = '1'
                 """, String.class)).isEqualTo("BASELINE");
@@ -142,14 +142,14 @@ class FlywayUpgradeMySqlTest {
 
     @Test
     void recordedPackagedBaselineAtLatestVersionIsAccepted() {
-        prepareLegacyDatabase("15");
+        prepareLegacyDatabase("16");
 
-        app(true).withPropertyValues("spring.flyway.baseline-on-migrate=true", "spring.flyway.baseline-version=15")
+        app(true).withPropertyValues("spring.flyway.baseline-on-migrate=true", "spring.flyway.baseline-version=16")
                 .run(context -> assertThat(context).hasNotFailed().hasSingleBean(DatabaseSchemaChecker.class));
 
-        assertThat(successfulVersions()).containsExactly("15");
+        assertThat(successfulVersions()).containsExactly("16");
         assertThat(db.queryForObject("""
-                SELECT type FROM flyway_schema_history WHERE version = '15'
+                SELECT type FROM flyway_schema_history WHERE version = '16'
                 """, String.class)).isEqualTo("BASELINE");
     }
 
@@ -162,9 +162,9 @@ class FlywayUpgradeMySqlTest {
                 VALUES (1, '旧茶记', '绿茶', 4, 'existing-operation')
                 """);
 
-        assertThat(flyway("latest").migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(flyway("latest").migrate().migrationsExecuted).isEqualTo(2);
         checker().afterPropertiesSet();
-        assertThat(successfulVersions()).endsWith("14", "15");
+        assertThat(successfulVersions()).endsWith("14", "15", "16");
         assertThat(db.queryForObject(
                 "SELECT tea_name FROM tea_record WHERE operation_id = 'existing-operation'", String.class))
                 .isEqualTo("旧茶记");
@@ -242,7 +242,7 @@ class FlywayUpgradeMySqlTest {
         db.update("""
                 INSERT INTO flyway_schema_history(installed_rank, version, description, type, script,
                     checksum, installed_by, execution_time, success)
-                VALUES (16, '999', 'future', 'SQL', 'V999__future.sql', 1, 'test', 0, 1)
+                VALUES (17, '999', 'future', 'SQL', 'V999__future.sql', 1, 'test', 0, 1)
                 """);
 
         assertThatThrownBy(() -> checker().afterPropertiesSet())
@@ -279,7 +279,7 @@ class FlywayUpgradeMySqlTest {
         app(true).withPropertyValues("spring.flyway.baseline-on-migrate=true", "spring.flyway.baseline-version=10")
                 .run(context -> assertThat(context).hasNotFailed().hasSingleBean(DatabaseSchemaChecker.class));
 
-        assertThat(successfulVersions()).containsExactly("10", "11", "12", "13", "14", "15");
+        assertThat(successfulVersions()).containsExactly("10", "11", "12", "13", "14", "15", "16");
         assertThat(db.queryForObject("SELECT username FROM `user` WHERE id = 1", String.class)).isEqualTo("legacy");
     }
 

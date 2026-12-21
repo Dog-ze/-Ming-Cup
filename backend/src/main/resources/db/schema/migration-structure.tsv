@@ -380,3 +380,7 @@
 14	table	upload_file_reference	-	BASE TABLE
 14	table	upload_quota	-	BASE TABLE
 15	column	tea_record	creation_fingerprint	binary(32)|YES|<null>||
+16	column	ai_question_log	retry_stage	varchar(32)|YES|<null>||
+16	column	ai_question_log	retry_reason	varchar(64)|YES|<null>||
+16	column	ai_question_log	retry_elapsed_ms	bigint|YES|<null>||
+16	column	ai_question_log	retry_delay_ms	int|YES|<null>||

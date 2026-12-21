@@ -35,7 +35,7 @@ class AdminAiControllerTest {
     private final AdminJwtService jwt = new AdminJwtService(KEY, 8);
     private final String token = "Bearer " + jwt.createToken(1L, "test").token();
     private final AdminAiLogVO row = new AdminAiLogVO(12L, 8L, "chat-001", "IN_SCOPE", "BREW_GUIDE",
-            "西湖龙井", "SUCCESS", 0, 2350L, null, null, null, null);
+            "西湖龙井", "SUCCESS", 0, 2350L, null, null, null, null, null, null, null, null);
     private MockMvc mvc;
 
     @BeforeEach

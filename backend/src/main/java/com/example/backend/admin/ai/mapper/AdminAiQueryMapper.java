@@ -24,10 +24,14 @@ public interface AdminAiQueryMapper {
         }
     }
 
-    String COLUMNS = """
+    String BASE_COLUMNS = """
             id, user_id AS userId, request_id AS requestId, scope, intent, tea_name AS teaName,
             status, retry_count AS retryCount, duration_ms AS durationMs, error_stage AS errorStage,
             error_code AS errorCode, created_at AS createdAt, updated_at AS updatedAt
+            """;
+    String COLUMNS = BASE_COLUMNS + """
+            , retry_stage AS retryStage, retry_reason AS retryReason,
+            retry_elapsed_ms AS retryElapsedMs, retry_delay_ms AS retryDelayMs
             """;
 
     // 两个列表及统计共用用户、请求号和日期条件。请求 ID 区分大小写。
@@ -107,7 +111,7 @@ public interface AdminAiQueryMapper {
             </if>
             """;
 
-    @Select("<script>SELECT " + COLUMNS + """
+    @Select("<script>SELECT " + BASE_COLUMNS + """
             , CASE WHEN status = 'PROCESSING' THEN 'TIMEOUT_PENDING' ELSE status END AS errorType
             """ + ERROR_LIST + """
             ORDER BY CASE status WHEN 'REFUND_FAILED' THEN 0 ELSE 1 END,
