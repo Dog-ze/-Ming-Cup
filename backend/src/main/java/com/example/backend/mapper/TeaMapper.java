@@ -91,7 +91,12 @@ public interface TeaMapper extends BaseMapper<Tea> {
     String FEEDBACK_SCORE = """
             + CASE (SELECT f.feedback FROM user_tea_recommend_feedback f
                     WHERE f.user_id=#{userId} AND f.tea_id=t.id)
-                WHEN 1 THEN 10 WHEN -1 THEN -20 ELSE 0 END
+                WHEN 1 THEN 10 ELSE 0 END
+            """;
+
+    String EXCLUDE_DISLIKED = """
+              AND NOT EXISTS (SELECT 1 FROM user_tea_recommend_feedback f
+                WHERE f.user_id=#{userId} AND f.tea_id=t.id AND f.feedback=-1)
             """;
 
     /** 普通 AI 推荐：收藏匹配只加分，不限制候选必须已收藏。 */
@@ -99,6 +104,7 @@ public interface TeaMapper extends BaseMapper<Tea> {
             SELECT t.* FROM tea t
             WHERE t.enabled = 1
               AND (#{excludeHighCaffeine} = FALSE OR t.caffeine <> '高')
+            """ + EXCLUDE_DISLIKED + """
             ORDER BY (""" + RANK_SCORE
             + " + CASE WHEN (" + SAME_CATEGORY + ") THEN 8 ELSE 0 END "
             + " + CASE WHEN (" + SAME_FLAVOR + ") THEN 5 ELSE 0 END "
@@ -121,6 +127,7 @@ public interface TeaMapper extends BaseMapper<Tea> {
             """ + TeaRecordMapper.AI_RATING_CTE + """
             SELECT t.* FROM tea t WHERE t.enabled=1
               AND (#{excludeHighCaffeine} = FALSE OR t.caffeine &lt;&gt; '高')
+            """ + EXCLUDE_DISLIKED + """
             <choose>
                 <when test="favoriteMode == 'ONLY_CURRENT'">
                     AND EXISTS (SELECT 1 FROM user_tea_favorite f
@@ -164,6 +171,7 @@ public interface TeaMapper extends BaseMapper<Tea> {
             """ + TeaRecordMapper.AI_RATING_CTE + """
             SELECT t.* FROM tea t WHERE t.enabled=1
               AND (#{excludeHighCaffeine} = FALSE OR t.caffeine &lt;&gt; '高')
+            """ + EXCLUDE_DISLIKED + """
             <choose>
                 <when test="favoriteMode == 'NONE' or favoriteMode == 'SIMILAR_NONE'">AND 1=1</when>
                 <when test="favoriteMode == 'ONLY_CURRENT' or favoriteMode == 'SIMILAR_ONLY_CURRENT'">

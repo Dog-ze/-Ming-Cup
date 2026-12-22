@@ -36,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -102,7 +103,7 @@ public class AiChatService {
         var rows = feedbackMapper.findFeedback(userId, ids);
         return rows == null ? List.of() : rows.stream().filter(Objects::nonNull)
                 .filter(row -> ids.contains(row.getTeaId()))
-                .filter(row -> Integer.valueOf(1).equals(row.getFeedback()) || Integer.valueOf(-1).equals(row.getFeedback()))
+                .filter(row -> Integer.valueOf(1).equals(row.getFeedback()))
                 .toList();
     }
 
@@ -322,6 +323,8 @@ public class AiChatService {
         boolean supportsSources = Boolean.TRUE.equals(request.supportsSources());
         List<AiAnswerSource> sources = List.of();
         boolean isRecommendation = result.intent() == TeaQuestionClassifier.Intent.RECOMMEND;
+        Set<Long> dislikedIds = isRecommendation && userId != null && userId > 0
+                ? Set.copyOf(feedbackMapper.findDislikedTeaIds(userId)) : Set.of();
         AiTeaRatingProfile ratings = isRecommendation ? ratingProfile(userId) : new AiTeaRatingProfile(List.of());
         String favoritePreference = isRecommendation ? buildFavoritePreferenceText(userId) : "";
         boolean hasFavoritePreference = StringUtils.hasText(favoritePreference);
@@ -338,8 +341,9 @@ public class AiChatService {
                     : List.of();
             retry.checkDeadline();
             if (named != null && !named.isEmpty()) {
-                candidates = limitCandidates(named);
-            } else if (hasFavoritePreference || ratings.hasRatings() || hasRecommendFeedback(userId)) {
+                candidates = limitCandidates(named.stream()
+                        .filter(t -> t != null && t.getId() != null && !dislikedIds.contains(t.getId())).toList());
+            } else if (!dislikedIds.isEmpty() || hasFavoritePreference || ratings.hasRatings() || hasRecommendFeedback(userId)) {
                 candidates = limitCandidates(findPersonalizedContextTeas(userId, weather, questionnaire), 12);
             } else {
                 candidates = findContextTeas(weather, questionnaire);
@@ -365,12 +369,15 @@ public class AiChatService {
                     onDelta.accept("目前茶库没有「" + result.teaName() + "」的专属资料。");
                     return new AnswerResult(AiQuestionStatus.TEA_NOT_FOUND);
                 }
+                if (!dislikedIds.isEmpty()) {
+                    teas = teas.stream().filter(t -> !dislikedIds.contains(t.getId())).toList();
+                }
                 if (teas.size() > 1) {
                     trace.stage(Stage.DELIVERY);
                     onDelta.accept("你想了解哪一款？" + String.join("、", teas.stream().map(Tea::getName).distinct().toList()));
                     return new AnswerResult(AiQuestionStatus.CLARIFICATION);
                 }
-                brewCard = buildBrewCard(request, result, teas.get(0));
+                if (!teas.isEmpty()) brewCard = buildBrewCard(request, result, teas.get(0));
             } else {
                 teas = teaMapper.findEnabledNamesInQuestion(result.query());
                 if (supportsSources && teas != null) {
@@ -399,12 +406,14 @@ public class AiChatService {
         }
         retry.checkDeadline();
 
+        boolean validateRecommendationText = !dislikedIds.isEmpty();
         boolean hasRecommendCandidates = Boolean.TRUE.equals(request.supportsRecommendCards())
                 && result.intent() == TeaQuestionClassifier.Intent.RECOMMEND
                 && !candidates.isEmpty();
-        int maxCards = hasRecommendCandidates ? Math.min(result.recommendCount(), candidates.size()) : 0;
+        int maxCards = hasRecommendCandidates || (validateRecommendationText && !candidates.isEmpty())
+                ? Math.min(result.recommendCount(), candidates.size()) : 0;
         Map<Long, Tea> eligible = new LinkedHashMap<>();
-        if (hasRecommendCandidates) {
+        if (hasRecommendCandidates || validateRecommendationText) {
             candidates.forEach(tea -> eligible.putIfAbsent(tea.getId(), tea));
             Map<Long, String> names = new LinkedHashMap<>();
             eligible.forEach((id, tea) -> names.put(id, tea.getName().strip()));
@@ -414,9 +423,21 @@ public class AiChatService {
         var feedbackEvidence = isRecommendation ? getRecommendFeedback(userId, candidates)
                 : List.<TeaRecommendFeedbackMapper.FeedbackRow>of();
         prompt += feedbackPrompt(feedbackEvidence);
-        if (supportsSources && !feedbackEvidence.isEmpty()) sources = AiAnswerSourceBuilder.withRecommendFeedback(sources);
+        if (supportsSources && (validateRecommendationText || !feedbackEvidence.isEmpty())) {
+            sources = AiAnswerSourceBuilder.withRecommendFeedback(sources);
+        }
         retry.checkDeadline();
         String finalPrompt = appendConversationHistory(prompt, result, request.history());
+        if (validateRecommendationText) {
+            if (eligible.isEmpty()) {
+                return deliverFavoriteText("目前没有符合条件且未标记为不感兴趣的茶叶。可以试试其他茶类或口味。",
+                        sources, onDelta, trace);
+            }
+            // 普通推荐也从校验后的 ID 生成正文，避免模型从历史对话里再次推荐已排除的茶。
+            return selectAndDeliverRecommendation(request, onDelta, trace, retry, ratings, eligible, sources,
+                    maxCards, ratingEvidence.isEmpty(), feedbackEvidence.isEmpty(), finalPrompt,
+                    "根据你当前的饮茶需求，推荐：\n");
+        }
         String basePrompt = hasRecommendCandidates ? AiAnswerPromptBuilder.buildRecommendation(maxCards)
                 : AiAnswerPromptBuilder.build(result.intent());
         if (hasFavoritePreference) {
@@ -682,10 +703,20 @@ public class AiChatService {
         if (supportsSources && !feedbackEvidence.isEmpty()) sources = AiAnswerSourceBuilder.withRecommendFeedback(sources);
         retry.checkDeadline();
         String finalPrompt = appendConversationHistory(prompt, result, request.history());
+        String introduction = result.recommendationAction() == RecommendationAction.ALTERNATIVE
+                ? "根据你之前的要求，这次为你推荐其他茶叶：\n" : "根据你当前的饮茶需求，推荐：\n";
+        return selectAndDeliverRecommendation(request, onDelta, trace, retry, ratings, eligible, sources,
+                maxCards, ratingEvidence.isEmpty(), feedbackEvidence.isEmpty(), finalPrompt, introduction);
+    }
+
+    private AnswerResult selectAndDeliverRecommendation(AiChatRequest request, Consumer<String> onDelta,
+            AiFailureLog trace, AiChatRetry.Session retry, AiTeaRatingProfile ratings, Map<Long, Tea> eligible,
+            List<AiAnswerSource> sources, int maxCards, boolean noRatings, boolean noFeedback,
+            String finalPrompt, String introduction) {
         trace.stage(Stage.ANSWER);
         AiRecommendStreamParser parser = retry.select(publish -> deepSeekClient.stream(AiAnswerPromptBuilder.continuationSelection(maxCards)
-                + (ratingEvidence.isEmpty() ? "" : AiAnswerPromptBuilder.TEA_RATING_RULES)
-                + (feedbackEvidence.isEmpty() ? "" : AiAnswerPromptBuilder.RECOMMEND_FEEDBACK_RULES), finalPrompt,
+                + (noRatings ? "" : AiAnswerPromptBuilder.TEA_RATING_RULES)
+                + (noFeedback ? "" : AiAnswerPromptBuilder.RECOMMEND_FEEDBACK_RULES), finalPrompt,
                 aiProperties.getRecommendationMaxTokens(), publish));
         retry.checkDeadline();
         List<Long> selectedIds = parser.selection(objectMapper).orElseThrow(() ->
@@ -696,8 +727,6 @@ public class AiChatService {
             throw new DeepSeekException("INVALID_RECOMMENDATION", "AI 未返回有效推荐结果，请稍后重试");
         }
         if (selected.isEmpty()) return deliverFavoriteText("暂时没有确认到符合你要求的茶叶，可以再调整一下推荐条件。", sources, onDelta, trace);
-        String introduction = result.recommendationAction() == RecommendationAction.ALTERNATIVE
-                ? "根据你之前的要求，这次为你推荐其他茶叶：\n" : "根据你当前的饮茶需求，推荐：\n";
         trace.stage(Stage.DELIVERY);
         onDelta.accept(introduction + selected.stream().map(t -> formatTeaCatalogItem(t) + ratings.positiveReason(t))
                 .collect(Collectors.joining("\n")));

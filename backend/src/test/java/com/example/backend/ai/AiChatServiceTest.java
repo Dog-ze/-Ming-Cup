@@ -135,6 +135,37 @@ class AiChatServiceTest {
         verify(teaRecordMapper).findLatestRatingsForAi(8L);
     }
 
+    @Test void namedRecommendationExcludesDislikedTeaFromItsPromptTextAndCards() {
+        var request = sourceRequest("推荐龙井或碧螺春", false);
+        stubRecommendation(request.message(), List.of(), selection("1,2"));
+        when(feedbackMapper.findDislikedTeaIds(8L)).thenReturn(List.of(1L));
+        when(teaMapper.findEnabledNamesInQuestion(request.message()))
+                .thenReturn(List.of(cardTea(1L, "龙井"), cardTea(2L, "碧螺春")));
+
+        var text = new StringBuilder();
+        var result = service.stream(8L, request, text::append, System.nanoTime());
+
+        assertThat(text.toString()).contains("碧螺春").doesNotContain("龙井");
+        assertThat(result.recommendCards()).extracting(AiChatTeaCard::teaId).containsExactly(2L);
+        assertThat(result.sources()).contains(AiAnswerSource.USER_RECOMMEND_FEEDBACK);
+        verify(deepSeekClient).stream(contains("选择器"), argThat(prompt ->
+                prompt.contains("\"2\":\"碧螺春\"") && !prompt.contains("\"1\":\"龙井\"")), anyInt(), any());
+    }
+
+    @Test void ordinaryRecommendationDoesNotAskTheModelWhenEveryNamedTeaIsDisliked() {
+        var request = sourceRequest("推荐龙井", false);
+        stubRecommendation(request.message(), List.of(), selection("1"));
+        when(feedbackMapper.findDislikedTeaIds(8L)).thenReturn(List.of(1L));
+        when(teaMapper.findEnabledNamesInQuestion(request.message())).thenReturn(List.of(cardTea(1L, "龙井")));
+
+        var text = new StringBuilder();
+        var result = service.stream(8L, request, text::append, System.nanoTime());
+
+        assertThat(text.toString()).contains("没有符合条件");
+        assertThat(result.recommendCards()).isEmpty();
+        verify(deepSeekClient, never()).stream(any(), any(), anyInt(), any());
+    }
+
     @Test void continuationUsesOnlyActualRatingReason() {
         var request = continuationRequest("换成红茶呢？", List.of());
         stubContinuation(request, FavoriteMode.NONE, RecommendationAction.REFINE, "红茶", null);

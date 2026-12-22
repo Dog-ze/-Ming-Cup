@@ -37,6 +37,13 @@ public interface TeaRecommendFeedbackMapper {
     boolean hasFeedback(@Param("userId") Long userId);
 
     @Select("""
+            SELECT f.tea_id FROM user_tea_recommend_feedback f
+            JOIN tea t ON t.id=f.tea_id
+            WHERE f.user_id=#{userId} AND f.feedback=-1 AND t.enabled=1
+            """)
+    List<Long> findDislikedTeaIds(@Param("userId") Long userId);
+
+    @Select("""
             <script>
             SELECT tea_id AS teaId, feedback FROM user_tea_recommend_feedback
             WHERE user_id=#{userId} AND tea_id IN

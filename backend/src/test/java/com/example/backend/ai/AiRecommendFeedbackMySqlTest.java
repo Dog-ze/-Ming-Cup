@@ -45,14 +45,19 @@ class AiRecommendFeedbackMySqlTest {
         assertTrue(mapper.hasFeedback(owner));
         assertEquals(1, service.getFeedbackStatus(other, ids).size());
         assertEquals(2, service.getFeedbackStatus(owner, ids).size());
-        assertEquals(List.of(high, neutral, low), ranked(owner, ids, null, List.of()));
+        assertEquals(List.of(low), mapper.findDislikedTeaIds(owner));
+        assertTrue(mapper.findDislikedTeaIds(other).isEmpty());
+        assertEquals(List.of(high, neutral), ranked(owner, ids, null, List.of()));
         assertEquals(List.of(low, high, neutral), ranked(other, ids, null, List.of()));
         assertEquals(List.of(high), ranked(owner, ids, "红茶", List.of(low)));
-        assertEquals(high, teas.selectAiPersonalizedTea(owner, null, null, null, null, null, false).get(0).getId());
-        assertEquals(List.of(high, neutral, low), teas.selectFavoriteAwareTea(owner, "EXCLUDE_CURRENT", ids,
+        var personalized = teas.selectAiPersonalizedTea(owner, null, null, null, null, null, false);
+        assertEquals(high, personalized.get(0).getId());
+        assertFalse(personalized.stream().anyMatch(t -> t.getId() == low));
+        assertEquals(List.of(high, neutral), teas.selectFavoriteAwareTea(owner, "EXCLUDE_CURRENT", ids,
                 null, null, null, null, null, false).stream().map(Tea::getId).toList());
         assertEquals(1, service.saveFeedback(owner, low, 1));
         assertEquals(List.of(low, high, neutral), ranked(owner, ids, null, List.of()));
+        assertEquals(-1, service.saveFeedback(owner, low, -1));
         assertEquals(0, service.removeFeedback(owner, low));
         assertEquals(0, service.removeFeedback(owner, low));
         assertEquals(List.of(high, low, neutral), ranked(owner, ids, null, List.of()));
