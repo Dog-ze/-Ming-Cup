@@ -21,10 +21,10 @@
         <view>
           <text class="weather-label">{{ weatherTitle }}</text>
           <text class="temperature">
-            {{ weather ? `${weather.temperature}°C` : '--' }}
+            {{ (reading?.temperature ?? '--') + '°C' }}
           </text>
           <text class="weather-text">
-            {{ weather?.weatherText || '正在获取天气' }}
+            {{ reading?.weatherText || (weatherLoading ? '正在获取天气' : '天气暂不可用') }}
           </text>
         </view>
 
@@ -43,7 +43,7 @@
         <view class="weather-detail">
           <text class="detail-label">湿度</text>
           <text class="detail-value">
-            {{ weather?.humidity ?? '--' }}%
+            {{ reading?.humidity == null ? '--' : reading.humidity + '%' }}
           </text>
         </view>
 
@@ -65,20 +65,24 @@
       <view v-if="weather?.source === 'stale_cache'" class="fallback-tip">
         <text>暂无新的天气数据，当前展示上一次可用的天气。</text>
       </view>
-      <view v-else-if="weather?.source === 'fallback'" class="fallback-tip">
-        <text>天气服务暂不可用，当前为默认天气信息。</text>
+      <view v-else-if="!reading && !weatherLoading" class="fallback-tip">
+        <text>暂未获取到实时天气，下拉刷新可重试。</text>
       </view>
     </view>
 
     <view class="recommend-placeholder">
       <view class="recommend-header">
         <text class="section-title">今日茶建议</text>
+        <button v-if="recommendData" class="batch-button"
+          :disabled="changingBatch || recommendLoading || statusLoading || pendingId !== null"
+          @tap="changeBatch">{{ changingBatch ? '更换中…' : (hasMore ? '↻ 换一批' : '↻ 重新推荐') }}</button>
         <text class="ask-tea-button" @tap="goAiChat">问茶</text>
       </view>
       <text class="section-description">
         {{ recommendDescription }}
       </text>
 
+      <button class="manual-brew" @tap="startBrewTask()">智能冲泡 · 手动设置</button>
       <view v-if="isLoggedIn" class="analytics-setting">
         <view class="analytics-setting-info">
           <text class="analytics-setting-title">参与推荐效果统计</text>
@@ -95,27 +99,18 @@
           <text class="tea-reason">正在为你准备今日茶建议。</text>
         </view>
       </view>
-      <view v-for="recommendation in recommendData?.recommendations || []" :key="recommendation.teaId" class="tea-card">
-        <image
-          v-if="recommendation.imageUrl"
-          class="tea-image"
-          :src="resolveImageUrl(recommendation.imageUrl)"
-          mode="aspectFill"
-        />
-        <view v-else class="tea-icon tea-icon-fallback">茶</view>
-        <view class="tea-info">
-          <text class="tea-name">{{ recommendation.name }} · {{ recommendation.category }}</text>
-          <text class="tea-reason">{{ recommendation.reason }}</text>
-        </view>
-        <button
-          class="favorite-button"
-          :class="{ 'favorite-active': isFavorite(recommendation.teaId) }"
-          :disabled="recommendLoading || statusLoading || pendingId !== null"
-          @tap.stop="handleFavorite(recommendation.teaId)"
-        >
-          {{ pendingId === recommendation.teaId ? '保存中' : isLoggedIn && !statusReady ? (statusLoading ? '加载中' : '重试') : isFavorite(recommendation.teaId) ? '★ 已收藏' : '☆ 收藏' }}
-        </button>
-      </view>
+      <RecommendTeaCard
+        v-for="recommendation in currentRecommendations"
+        :key="recommendation.teaId"
+        :tea="recommendation"
+        :favorite="isFavorite(recommendation.teaId)"
+        :disabled="changingBatch || recommendLoading || statusLoading || pendingId !== null"
+        :saving="pendingId === recommendation.teaId"
+        :checking="isLoggedIn && !statusReady"
+        :loading="statusLoading"
+        @favorite="handleFavorite(recommendation.teaId)"
+        @explain="selectedTea = recommendation"
+      />
       <text v-if="!recommendLoading && recommendData && !recommendData.recommendations?.length" class="empty-tip">暂未找到合适茶叶。</text>
       <view v-if="recommendError && !recommendLoading" class="empty-tip">
         当前地区推荐加载失败，<text @tap="loadRecommend">点击重试</text>
@@ -140,15 +135,20 @@
       @confirm="selectCity"
     />
     <TeaTabBar />
+    <RecommendReasonPopup v-if="selectedTea" :tea="selectedTea" @close="selectedTea = null" />
+    <BrewTimerFloat />
   </view>
 </template>
 
 <script setup>
+import { startBrewTask } from '@/store/brewTimer.js'
+import BrewTimerFloat from '@/components/brew/BrewTimerFloat.vue'
 import { computed, ref, watch } from 'vue'
 import { onHide, onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { getWeather } from '@/api/weather.js'
 import { getRecommend } from '@/api/recommend.js'
 import { getAnalyticsPreference, updateAnalyticsPreference } from '@/api/analytics.js'
+import { useRecommendBatch } from '@/composables/useRecommendBatch.js'
 import { useTeaFavorite } from '@/composables/useTeaFavorite.js'
 import { authSessionVersion } from '@/utils/auth-session.js'
 import { updateProfile } from '@/api/auth.js'
@@ -156,7 +156,8 @@ import { reverseGeocode } from '@/api/location.js'
 import { getCurrentLocation, getLocationErrorMessage } from '@/utils/location.js'
 import CityPicker from '@/components/city-picker/city-picker.vue'
 import TeaTabBar from '@/custom-tab-bar/index.vue'
-import { resolveImageUrl } from '@/utils/image-url.js'
+import RecommendTeaCard from './components/RecommendTeaCard.vue'
+import RecommendReasonPopup from './components/RecommendReasonPopup.vue'
 import { setActiveTabPath } from '@/utils/tab-bar-state.js'
 import { useLocationStore } from '@/store/location.js'
 import { useUserStore } from '@/store/user.js'
@@ -169,7 +170,11 @@ const weather = ref(null)
 const weatherLoading = ref(false)
 // 只有最新城市的天气请求可以更新页面，避免旧请求晚到后覆盖新城市。
 const weatherRequestVersion = ref(0)
-const recommendData = ref(null)
+const { recommendData, contextKey, seenTeaIds, currentRecommendations, hasMore,
+  changingBatch, previousTeaIds, resetBatch, commitBatch } = useRecommendBatch(locationStore, authSessionVersion)
+const selectedTea = ref(null)
+// 推荐刷新、城市变化或切换账号时，不能继续展示上一批的个人依据。
+watch(recommendData, () => { selectedTea.value = null }, { flush: 'sync' })
 const recommendLoading = ref(false)
 const recommendError = ref(false)
 const analyticsEnabled = ref(false)
@@ -180,7 +185,7 @@ let profileLocationSyncCount = 0
 // 每次切换城市都会增加编号，只有最新城市的推荐结果可以写入页面。
 const recommendRequestVersion = ref(0)
 const { isFavorite, statusReady, statusLoading, pendingId, loadFavoriteStatus, toggleFavorite } =
-  useTeaFavorite(() => recommendData.value?.recommendations || [])
+  useTeaFavorite(() => currentRecommendations.value)
 
 // 首次资料与天气加载完成后，才允许 onShow 再次刷新天气。
 const initialized = ref(false)
@@ -198,23 +203,31 @@ const displayCity = computed(() => {
 // 是否已登录。
 const isLoggedIn = computed(() => userStore.isLoggedIn)
 
-// 城市弹窗确认后会直接更新位置仓库；首页据此重新加载天气。
-watch(
-  () => [locationStore.city, locationStore.province, locationStore.longitude,
-    locationStore.latitude, locationStore.locationSource, locationStore.coordinateSystem],
-  () => {
-    if (initialized.value || locationStore.locationSource === 'MANUAL' || locationStore.locationSource === 'GPS') {
-      weather.value = null
-      recommendData.value = null
-      loadWeather()
-      loadRecommend()
+// 登录切换由同步监听器处理，资料恢复期间的地点变化合并到同一次请求。
+let requestedContext
+let homeHidden = false
+watch(contextKey, key => {
+  if (recommendRequestVersion.value > 0 && key !== requestedContext && !profileLocationSyncCount) {
+    weather.value = null
+    if (homeHidden) {
+      // 问卷或问茶页可能连续保存多次，只在首页再次可见时请求并记录展示。
+      recommendRequestVersion.value++
+      weatherRequestVersion.value++
+      requestedContext = undefined
+      resetBatch()
+      recommendLoading.value = weatherLoading.value = false
+      return
     }
+    loadRecommend()
   }
-)
+})
+
+// 旧版接口的 fallback 含固定占位数字，不能当作观测值展示。
+const reading = computed(() => weather.value?.source === 'fallback' ? null : weather.value)
 
 // 将给推荐功能使用的英文气候标签，转换成用户能看懂的中文。
 const climateText = computed(() => {
-  const climateTag = weather.value?.climateTag
+  const climateTag = reading.value?.climateTag
 
   const climateMap = {
     hot_humid: '闷热潮湿',
@@ -232,7 +245,7 @@ const recommendDescription = computed(() => {
 })
 
 const weatherTitle = computed(() => {
-  if (weather.value?.source === 'fallback') return '默认天气'
+  if (!reading.value) return '天气'
   if (weather.value?.source === 'stale_cache') return '历史天气'
   return weather.value ? '此刻天气' : '天气'
 })
@@ -254,15 +267,13 @@ onLoad(async () => {
   locationStore.restore()
   await syncProfileLocation()
   await loadAnalyticsPreference()
-  await Promise.all([loadWeather(), loadRecommend()])
   initialized.value = true
+  await loadRecommend()
 })
 
-/*
- * 每次回到“今日一品”页面时刷新天气。
- * 例如用户在个人页修改城市，回来后天气会重新加载。
- */
+// 从冲泡等页面返回时仅同步收藏，保留批次与统计记录。
 onShow(async () => {
+  homeHidden = false
   setActiveTabPath('/pages/home/home')
 
   if (initialized.value) {
@@ -278,8 +289,10 @@ onShow(async () => {
       }
       if (session !== authSessionVersion.value) return
     }
-    loadWeather()
-    loadRecommend()
+    if (requestedContext !== contextKey.value) loadRecommend()
+    else if (!recommendLoading.value && !changingBatch.value && recommendData.value && isLoggedIn.value) {
+      await loadFavoriteStatus()
+    }
   }
 })
 
@@ -289,7 +302,7 @@ onShow(async () => {
  */
 onPullDownRefresh(async () => {
   try {
-    await Promise.all([loadWeather(), loadRecommend()])
+    await loadRecommend()
   } finally {
     uni.stopPullDownRefresh()
   }
@@ -377,12 +390,31 @@ async function loadWeather() {
   }
 }
 
-async function loadRecommend() {
+// 城市和偏好变更后，Vue 的监听器可能尚未执行，此时旧卡片已不可操作。
+function canUseCurrentBatch() {
+  return !homeHidden && requestedContext === contextKey.value && recommendData.value
+    && !changingBatch.value && !recommendLoading.value && !statusLoading.value && pendingId.value === null
+}
+
+function changeBatch() {
+  if (!canUseCurrentBatch()) return
+  return loadRecommend(true)
+}
+
+async function loadRecommend(change = false) {
   if (profileLocationSyncCount > 0) return
   // 不拦截新请求：用户切换城市后，必须立刻按新城市重新查询。
   const requestVersion = ++recommendRequestVersion.value
-  recommendLoading.value = true
-  recommendData.value = null
+  // 新一轮刷新同时作废上个地点尚未完成的天气兜底请求。
+  const weatherVersion = ++weatherRequestVersion.value
+  const refreshCurrent = change === 'refreshCurrent'
+  const keepCards = (change === true || refreshCurrent) && requestedContext === contextKey.value
+  const append = keepCards && !refreshCurrent && hasMore.value
+  requestedContext = contextKey.value
+  if (!keepCards) resetBatch()
+  changingBatch.value = keepCards
+  weatherLoading.value = !keepCards
+  recommendLoading.value = !keepCards
   recommendError.value = false
 
   // 在发请求前保存当前地点，避免等待期间城市又被切换。
@@ -397,22 +429,40 @@ async function loadRecommend() {
     requestData.latitude = locationStore.latitude
   }
 
+  const excluded = refreshCurrent ? previousTeaIds() : append ? seenTeaIds.value : null
+  if (excluded?.size) requestData.excludeTeaIds = [...excluded].join(',')
+  let weatherFallback
   try {
-    const result = await getRecommend(requestData)
+    const result = await getRecommend(requestData, keepCards)
 
     // 旧城市的请求即使后返回，也不能覆盖新城市的推荐内容。
-    if (requestVersion === recommendRequestVersion.value) {
-      recommendData.value = result
+    if (requestVersion === recommendRequestVersion.value && requestedContext === contextKey.value) {
+      commitBatch(result, append, refreshCurrent)
+      if (result.weather) {
+        weather.value = result.weather
+        weatherLoading.value = false
+      } else {
+        weatherFallback = loadWeather()
+      }
       await loadFavoriteStatus()
     }
   } catch {
-    if (requestVersion === recommendRequestVersion.value) recommendError.value = true
+    if (requestVersion === recommendRequestVersion.value && requestedContext === contextKey.value) {
+      if (keepCards) {
+        uni.showToast({ title: '暂时无法获取新的推荐，请稍后重试', icon: 'none' })
+        return
+      }
+      recommendError.value = true
+      if (weatherVersion === weatherRequestVersion.value) weatherFallback = loadWeather()
+    }
   } finally {
     // 只有最后一次请求才能关闭加载状态。
     if (requestVersion === recommendRequestVersion.value) {
+      changingBatch.value = false
       recommendLoading.value = false
     }
   }
+  await weatherFallback
 }
 
 async function loadAnalyticsPreference() {
@@ -439,9 +489,30 @@ async function loadAnalyticsPreference() {
   }
 }
 
+// 开启统计时，尚未返回的换批可能是按旧授权查询的。等卡片和收藏状态稳定后再检查。
+let pendingAnalyticsContext = null
+const batchBusy = computed(() => changingBatch.value || recommendLoading.value
+  || statusLoading?.value || pendingId?.value != null)
+
+function refreshAnalyticsLinks() {
+  if (!pendingAnalyticsContext || batchBusy.value) return
+  const key = pendingAnalyticsContext
+  pendingAnalyticsContext = null
+  if (analyticsEnabled.value && key === contextKey.value && canUseCurrentBatch()
+      && currentRecommendations.value.some(card => card.recommendLogId == null)
+      && previousTeaIds().size <= 100) {
+    return loadRecommend('refreshCurrent')
+  }
+}
+
+watch(batchBusy, busy => {
+  if (!busy) void refreshAnalyticsLinks()
+})
+
 async function handleAnalyticsChange(event) {
   if (!isLoggedIn.value || analyticsLoading.value || !analyticsReady.value) return
   const enabled = event.detail.value === true
+  const key = contextKey.value
   const oldValue = analyticsEnabled.value
   const session = authSessionVersion.value
   const version = ++analyticsRequestVersion
@@ -452,7 +523,8 @@ async function handleAnalyticsChange(event) {
     const result = await updateAnalyticsPreference(enabled)
     if (sameRequest()) {
       analyticsEnabled.value = result.enabled === true
-      if (analyticsEnabled.value) await loadRecommend()
+      pendingAnalyticsContext = analyticsEnabled.value ? key : null
+      await refreshAnalyticsLinks()
     }
   } catch {
     if (sameRequest()) analyticsEnabled.value = oldValue
@@ -462,18 +534,21 @@ async function handleAnalyticsChange(event) {
 }
 
 watch(authSessionVersion, () => {
+  pendingAnalyticsContext = null
   analyticsRequestVersion++
   recommendRequestVersion.value++
   weatherRequestVersion.value++
+  weatherLoading.value = false
   weather.value = null
   analyticsEnabled.value = false
   analyticsReady.value = false
   analyticsLoading.value = false
-  recommendData.value = null
+  resetBatch()
   recommendLoading.value = false
   recommendError.value = false
   const session = authSessionVersion.value
   profileLocationSyncCount = 0
+  if (homeHidden) return
   if (initialized.value && isLoggedIn.value) {
     profileLocationSyncCount = 1
     loadAnalyticsPreference()
@@ -481,21 +556,20 @@ watch(authSessionVersion, () => {
       if (!initialized.value) return
       if (session === authSessionVersion.value && isLoggedIn.value) {
         profileLocationSyncCount = 0
-        loadWeather()
         loadRecommend()
       }
     })
   } else {
     if (initialized.value) {
-      loadWeather()
       loadRecommend()
     }
   }
 }, { flush: 'sync' })
 
 function handleFavorite(teaId) {
+  if (!canUseCurrentBatch()) return
   if (!isLoggedIn.value) return goLogin()
-  if (!recommendLoading.value) toggleFavorite(teaId)
+  return toggleFavorite(teaId)
 }
 
 // 离开首页或手动选城市后，不再处理之前的定位结果。
@@ -504,7 +578,10 @@ function cancelLocationAttempt() {
   locating.value = false
 }
 
-onHide(cancelLocationAttempt)
+onHide(() => {
+  homeHidden = true
+  cancelLocationAttempt()
+})
 
 function chooseCity() {
   cancelLocationAttempt()
@@ -696,6 +773,17 @@ function goAiChat() {
   font-size: 25rpx;
 }
 
+.batch-button {
+  margin: 0 14rpx 0 auto;
+  padding: 0 10rpx;
+  background: transparent;
+  color: #175b43;
+  font-size: 25rpx;
+  line-height: 64rpx;
+}
+.batch-button::after { border: 0; }
+.batch-button[disabled] { color: #74877d; background: transparent; }
+
 .ask-tea-button {
   padding: 8rpx 18rpx;
   border-radius: 20rpx;
@@ -854,8 +942,7 @@ function goAiChat() {
   border-top: 1rpx solid #edf0eb;
 }
 
-.tea-icon,
-.tea-image {
+.tea-icon {
   width: 72rpx;
   height: 72rpx;
   flex-shrink: 0;
@@ -877,22 +964,6 @@ function goAiChat() {
 .tea-reason {
   display: block;
 }
-
-.favorite-button {
-  flex-shrink: 0;
-  width: 144rpx;
-  margin: 0 0 0 14rpx;
-  padding: 0;
-  line-height: 62rpx;
-  border-radius: 32rpx;
-  border: 1px solid #61927e;
-  background: #fff;
-  color: #175b43;
-  font-size: 25rpx;
-}
-.favorite-button::after { border: none; }
-.favorite-active { background: #e5f3ea; border-color: #e5f3ea; }
-.favorite-button[disabled] { opacity: .65; }
 
 .tea-name {
   color: #26342d;
@@ -966,4 +1037,5 @@ function goAiChat() {
   line-height: 1.6;
   margin-top: 8rpx;
 }
+.manual-brew { margin: 18rpx 0; background: #175b43; color: #fffefa; font-size: 26rpx; border-radius: 40rpx; }
 </style>

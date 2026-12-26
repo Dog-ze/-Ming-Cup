@@ -127,11 +127,11 @@ function validate() {
 
 function returnAfterLogin() {
   const url = redirect.value
-  if (url !== '/pages/ai-chat/chat') {
+  if (url !== '/pages/ai-chat/chat' && url !== '/pages/record/edit') {
     uni.switchTab({ url })
     return
   }
-  // 返回原来的问茶实例，保留刚才输入的游客草稿。
+  // 返回原来的问茶或茶记页面，保留游客草稿。
   const pages = getCurrentPages()
   if (pages[pages.length - 2]?.route === url.slice(1)) {
     uni.navigateBack({ fail: () => uni.redirectTo({ url }) })

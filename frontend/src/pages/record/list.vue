@@ -51,10 +51,12 @@
       </view>
     </view>
     <TeaTabBar />
+    <BrewTimerFloat />
   </view>
 </template>
 
 <script setup>
+import BrewTimerFloat from '@/components/brew/BrewTimerFloat.vue'
 import { computed, ref } from 'vue'
 import { onPullDownRefresh, onReachBottom, onShow } from '@dcloudio/uni-app'
 import { deleteRecord, listRecords } from '@/api/records.js'

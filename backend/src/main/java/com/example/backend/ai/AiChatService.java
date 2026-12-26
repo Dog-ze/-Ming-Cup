@@ -49,8 +49,8 @@ public class AiChatService {
     @org.springframework.beans.factory.annotation.Value("${app.jwt.secret}")
     private String sessionSecret;
 
-    private static final String FULL_BREW_QUESTION =
-            "(?:怎么泡|怎么冲泡|如何泡|如何冲泡|怎样泡|怎样冲泡|的泡法|的冲泡方法)[？?。！!]*";
+    private static final String BREW_QUESTION_WITH_OPTIONAL_DETAILS =
+            "(?:怎么泡|怎么冲泡|如何泡|如何冲泡|怎样泡|怎样冲泡|的泡法|的冲泡方法)(?:[？?。！!，,；;：:].*)?";
     private record AnswerResult(AiQuestionStatus status, AiChatBrewCard brewCard,
                                 List<AiChatTeaCard> recommendCards, List<AiAnswerSource> sources) {
         private AnswerResult(AiQuestionStatus status) {
@@ -873,7 +873,7 @@ public class AiChatService {
         String catalogName = Pattern.quote(teaName.replaceAll("[\\s\\p{Z}]+", ""));
         String classifiedName = Pattern.quote(result.teaName().replaceAll("[\\s\\p{Z}]+", ""));
         if (!question.matches("(?:请问|我想知道)?(?:" + catalogName + "|" + classifiedName + ")"
-                + FULL_BREW_QUESTION)) {
+                + BREW_QUESTION_WITH_OPTIONAL_DETAILS)) {
             return null;
         }
 

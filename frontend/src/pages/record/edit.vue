@@ -5,7 +5,8 @@
       <text class="page-title">{{ isEdit ? '修改这一杯茶' : '记录这一杯茶' }}</text>
     </view>
 
-    <view v-if="loadingDetail" class="loading-card"><text>正在读取茶记…</text></view>
+    <view v-if="expired" class="loading-card">{{ expired }}</view>
+    <view v-else-if="loadingDetail" class="loading-card"><text>正在读取茶记…</text></view>
     <view v-else>
       <view v-if="submitted" class="saved-card">
         <text class="saved-title">这条茶记已经保存</text>
@@ -85,8 +86,8 @@
       </template>
     </view>
 
-    <view class="save-area">
-      <button v-if="submitted" class="return-button" @tap="leaveAfterSaved">返回茶记</button>
+    <view v-if="!expired" class="save-area">
+      <button v-if="submitted" class="return-button" @tap="leaveAfterSaved">{{ fromBrew ? '返回冲泡' : '返回茶记' }}</button>
       <button
         v-else
         class="save-button"
@@ -99,7 +100,11 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { useBrewTimer } from '@/store/brewTimer.js'
+import { recordDraft } from '@/utils/brew-timer.mjs'
+import { computed, reactive, ref, watch, onUnmounted } from 'vue'
+import { AUTH_DRAFT_SESSION_KEY, authSessionVersion, currentDraftSession, matchesStoredSession } from '@/utils/auth-session.js'
+import { clearBrewRecordDraft, readBrewRecordDraft, writeBrewRecordDraft } from '@/utils/brew-record-draft.mjs'
 import { onLoad } from '@dcloudio/uni-app'
 import { createRecord, getRecord, updateRecord, uploadRecordImage } from '@/api/records.js'
 import { useUserStore } from '@/store/user.js'
@@ -110,6 +115,7 @@ import { createOperationId } from '@/utils/operation-id.mjs'
 const categoryOptions = ['绿茶', '白茶', '黄茶', '青茶', '红茶', '黑茶', '花草']
 const acquisitionOptions = ['线上购买', '线下购买', '朋友赠送', '其他']
 const userStore = useUserStore()
+const fromBrew = ref(false)
 const recordId = ref(null)
 const loadingDetail = ref(false)
 const saving = ref(false)
@@ -118,12 +124,93 @@ const submitted = ref(false)
 const operationId = ref(null)
 const form = reactive({ teaName: '', category: '', brand: '', acquisitionMethod: '', price: '', brewTemp: '', rating: 5, comment: '', images: [] })
 const isEdit = computed(() => recordId.value !== null)
-const formLocked = computed(() => saving.value || submitted.value)
+const expired = ref('')
+const formLocked = computed(() => expired.value || saving.value || submitted.value)
 const categoryIndex = computed(() => Math.max(0, categoryOptions.indexOf(form.category)))
 const acquisitionIndex = computed(() => Math.max(0, acquisitionOptions.indexOf(form.acquisitionMethod)))
 
+// 只允许本页创建的游客冲泡草稿随首次登录迁移。
+let allowGuestLogin = false
+let brewTaskId = ''
+let draftSession = ''
+
+function persistMigratedDraft() {
+  if (!draftSession || expired.value || submitted.value || draftSession !== currentDraftSession()) return
+  writeBrewRecordDraft(draftSession, brewTaskId, form, operationId.value)
+}
+
+watch([form, operationId], persistMigratedDraft, { flush: 'sync' })
+
+function invalidateDraft() {
+  expired.value = '登录状态已变化，请返回后重新打开茶记。'
+  draftSession = ''
+  allowGuestLogin = false
+  operationId.value = null
+  submitted.value = false
+  for (const key of Object.keys(form)) delete form[key]
+  Object.assign(form, { teaName: '', category: '', brand: '', acquisitionMethod: '',
+    price: '', brewTemp: '', rating: 0, comment: '', images: [] })
+}
+
+function draftUnavailable() {
+  if (draftSession && draftSession !== currentDraftSession()) invalidateDraft()
+  // #ifdef H5
+  if (typeof window !== 'undefined' && !matchesStoredSession()) {
+    invalidateDraft()
+  }
+  // #endif
+  return expired.value
+}
+
+const initialVersion = authSessionVersion.value
+watch(authSessionVersion, version => {
+  if (allowGuestLogin && version === initialVersion + 1 && userStore.isLoggedIn) {
+    allowGuestLogin = false
+    draftSession = currentDraftSession()
+    persistMigratedDraft()
+    return
+  }
+  invalidateDraft()
+}, { flush: 'sync' })
+
+function storageChanged(event) {
+  if (event.key === 'token' || event.key === AUTH_DRAFT_SESSION_KEY || event.key === null) invalidateDraft()
+}
+// #ifdef H5
+if (typeof window !== 'undefined') window.addEventListener('storage', storageChanged)
+// #endif
+onUnmounted(() => {
+  draftSession = ''
+  expired.value = '茶记页面已关闭。'
+  // #ifdef H5
+  if (typeof window !== 'undefined') window.removeEventListener('storage', storageChanged)
+  // #endif
+})
+
 onLoad(async options => {
-  if (!userStore.isLoggedIn) { goLogin(); return }
+  if (draftUnavailable()) return
+  if (!options.id && options.source === 'brew') {
+    brewTaskId = typeof options.taskId === 'string' ? options.taskId : ''
+    const session = userStore.isLoggedIn ? currentDraftSession() : ''
+    const saved = readBrewRecordDraft(session, brewTaskId)
+    if (saved) {
+      fromBrew.value = true
+      Object.assign(form, saved.fields)
+      operationId.value = saved.operationId
+      draftSession = session
+      return
+    }
+    const t = useBrewTimer().task
+    if (t && t.taskId === options.taskId && t.rounds.length) {
+      allowGuestLogin = !userStore.isLoggedIn
+      fromBrew.value = true
+      Object.assign(form, recordDraft(t), { rating: 0 })
+    } else {
+      expired.value = '冲泡草稿已失效，请返回后重新打开茶记。'
+    }
+    return
+  }
+  if (!userStore.isLoggedIn) { goLogin('/pages/record/list'); return }
   if (!options.id) return
   const id = Number(options.id)
   if (!Number.isInteger(id) || id <= 0) { uni.showToast({ title: '记录编号不正确', icon: 'none' }); return }
@@ -135,6 +222,7 @@ async function loadDetail() {
   loadingDetail.value = true
   try {
     const record = await getRecord(recordId.value)
+    if (draftUnavailable()) return
     Object.assign(form, {
       ...record,
       price: record.price ?? '',
@@ -145,7 +233,7 @@ async function loadDetail() {
     })
   } catch {
     // 请求层已经提示失败原因。页面没有跳转定时器，直接返回列表。
-    uni.navigateBack()
+    if (!expired.value) uni.navigateBack()
   } finally {
     loadingDetail.value = false
   }
@@ -191,6 +279,8 @@ function getOrCreateOperationId() {
 }
 
 async function chooseImages() {
+  if (draftUnavailable()) return
+  if (!userStore.isLoggedIn) { goLogin(); return }
   if (formLocked.value || uploading.value || form.images.length >= 9) return
   // 从选择器打开时就进入 uploading，避免选择照片期间还能提交。
   uploading.value = true
@@ -206,7 +296,9 @@ async function chooseImages() {
     })
     if (!selected.length) return
     for (const filePath of selected) {
+      if (draftUnavailable()) return
       const url = await uploadRecordImage(filePath)
+      if (draftUnavailable()) return
       form.images.push(url)
     }
   } catch {
@@ -249,6 +341,8 @@ function validate() {
 }
 
 async function submit() {
+  if (draftUnavailable()) return
+  if (!userStore.isLoggedIn) { goLogin(); return }
   // 入口也必须锁，不能只依赖按钮 disabled；慢网络、响应丢失都不能重入。
   if (saving.value || uploading.value || submitted.value || loadingDetail.value || !validate()) return
   const priceResult = parseOptionalPrice(form.price)
@@ -263,7 +357,12 @@ async function submit() {
     else await createRecord(payload)
 
     // 响应已经到达并确认成功。此后即使页面跳转失败也绝不再提交。
+    if (draftUnavailable()) return
     submitted.value = true
+    if (draftSession && draftSession === currentDraftSession()) {
+      clearBrewRecordDraft(draftSession, brewTaskId)
+      draftSession = ''
+    }
   } catch {
     // 请求层已经提示失败。submitted 保持 false，operationId 保持原值，重试沿用同一 ID。
   } finally {
@@ -281,8 +380,8 @@ function leaveAfterSaved() {
   })
 }
 
-function goLogin() {
-  uni.navigateTo({ url: '/pages/login/login?redirect=%2Fpages%2Frecord%2Flist' })
+function goLogin(redirect = isEdit.value ? '/pages/record/list' : '/pages/record/edit') {
+  uni.navigateTo({ url: '/pages/login/login?redirect=' + encodeURIComponent(redirect) })
 }
 </script>
 

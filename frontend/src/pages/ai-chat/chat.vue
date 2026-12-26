@@ -76,13 +76,14 @@
       </button>
     </view>
     <TeaDetailPopup :visible="detailTea !== null" :tea="detailTea" @close="closeTeaDetail" />
+    <BrewTimerFloat />
   </view>
 </template>
 
 <script setup>
-import { nextTick, reactive, ref, provide, watch } from 'vue'
-import { onBackPress, onLoad, onUnload, onShow, onHide } from '@dcloudio/uni-app'
-import { BREW_TIMER_KEY, useBrewTimer } from './useBrewTimer.js'
+import BrewTimerFloat from '@/components/brew/BrewTimerFloat.vue'
+import { nextTick, reactive, ref, watch } from 'vue'
+import { onBackPress, onLoad, onUnload, onShow } from '@dcloudio/uni-app'
 import { streamAiChat } from '@/api/ai-chat.js'
 import { getPointAccount } from '@/api/points.js'
 import { useLocationStore } from '@/store/location.js'
@@ -104,8 +105,6 @@ import TeaDetailPopup from '@/components/tea-detail-popup/tea-detail-popup.vue'
 
 const locationStore = useLocationStore()
 const userStore = useUserStore()
-const brewTimer = useBrewTimer()
-provide(BREW_TIMER_KEY, brewTimer)
 const draft = ref('')
 const chatCost = ref(null)
 let priceRequest = 0
@@ -173,7 +172,6 @@ onLoad(() => {
 })
 
 onShow(() => {
-  brewTimer.show()
   loadFavoriteStatus()
   loginFromDraft = false
   loadChatCost()
@@ -190,7 +188,6 @@ watch(authSessionVersion, () => {
   sending.value = false
   if (!loginFromDraft || !authToken.value) draft.value = ''
   loginFromDraft = false
-  brewTimer.clear()
   clearAiChatSession()
   detailTea.value = null
   messages.value = [{ ...initialMessage }]
@@ -199,15 +196,10 @@ watch(authSessionVersion, () => {
   loadFavoriteStatus()
 }, { flush: 'sync' })
 
-onHide(() => {
-  brewTimer.hide()
-})
-
 onUnload(() => {
   conversationEpoch++
   activeRequest?.abort()
   clearTimeout(midnightTimer)
-  brewTimer.destroy()
 })
 
 onBackPress(() => {
@@ -232,7 +224,11 @@ function normalizeBrewCard(value) {
   const brewTemp = Number.isInteger(value.brewTemp) &&
     value.brewTemp > 0 && value.brewTemp <= 100 ? value.brewTemp : null
   const brewTime = Number.isInteger(value.brewTime) && value.brewTime > 0 ? value.brewTime : null
-  return brewTemp === null && brewTime === null ? null : { teaName, brewTemp, brewTime }
+  if (brewTemp === null && brewTime === null) return null
+  const card = { teaName, brewTemp, brewTime }
+  if (value.teaId != null) card.teaId = value.teaId
+  if (typeof value.category === 'string') card.category = value.category
+  return card
 }
 
 // 仅将成功完成的问答对传给模型，错误气泡只保留在本地页面。
@@ -537,7 +533,6 @@ function expireChatAtMidnight() {
   activeRequest = null
   sending.value = false
   leaving = false
-  brewTimer.clear()
   clearAiChatSession()
   detailTea.value = null
   messages.value = [{ ...initialMessage }]

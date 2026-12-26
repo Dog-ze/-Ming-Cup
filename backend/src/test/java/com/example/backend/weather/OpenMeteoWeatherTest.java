@@ -5,6 +5,7 @@ import com.example.backend.weather.client.OpenMeteoClient;
 import com.example.backend.weather.vo.WeatherResponse;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -29,13 +30,19 @@ class OpenMeteoWeatherTest {
     private final RestClient.Builder builder = RestClient.builder();
     private MockRestServiceServer server;
     private WeatherService service;
+    private final WeatherRequests requests = new WeatherRequests();
+
+    @AfterEach
+    void closeRequests() {
+        requests.close();
+    }
 
     @BeforeEach
     void setUp() {
         server = MockRestServiceServer.bindTo(builder).build();
         Clock clock = Clock.fixed(Instant.parse("2026-01-01T04:00:00Z"), ZoneOffset.UTC);
         service = new WeatherService(new OpenMeteoClient(builder), new WeatherProperties(),
-                mock(UserMapper.class), Caffeine.newBuilder().build(), Caffeine.newBuilder().build(), clock);
+                mock(UserMapper.class), Caffeine.newBuilder().build(), Caffeine.newBuilder().build(), clock, requests);
     }
 
     @Test

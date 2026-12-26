@@ -1,6 +1,6 @@
 # 一盏茗
 
-一盏茗是一个面向日常饮茶场景的茶文化应用。用户可根据天气、饮茶偏好与问卷信息获取茶叶推荐，记录品茶体验，并使用 AI 功能获取泡茶建议或进行问茶咨询。
+一盏茗是一个面向日常饮茶场景的茶文化应用。用户可以根据天气和饮茶偏好选茶，向 AI 咨询冲泡方法，按建议逐泡计时，再把冲泡记录和品茶感受写进茶记。
 
 项目包含用户端、后台管理端与 Spring Boot 后端，适合作为全栈课程设计或练习项目。
 
@@ -8,9 +8,11 @@
 
 - 根据天气、城市和用户偏好推荐茶叶
 - 茶叶知识库、茶食搭配与附近店铺推荐
-- 茶记记录与每日积分奖励
-- AI 问茶：以流式对话推荐茶叶，提供冲泡建议
-- 积分中心：每日领取积分、查看积分流水、AI 功能扣分
+- 收藏茶叶，从推荐页或收藏列表直接开始冲泡
+- AI 问茶支持流式对话，可通过冲泡建议卡片开始计时
+- 智能冲泡支持跨页面计时、多泡递增、状态恢复和快速记录茶记
+- 茶记支持评分、品茶感受、图片和每日积分奖励
+- 积分中心支持每日领取积分、查看积分流水和 AI 功能扣分记录
 - 后台管理：用户、积分、茶叶知识、茶食规则、店铺、操作日志等管理功能
 
 ## 项目结构
@@ -19,7 +21,7 @@
 .
 ├─ backend/       Spring Boot 后端服务
 ├─ frontend/      uni-app 用户端
-├─ admin-web/     Vue 管理后台
+└─ admin-web/     Vue 管理后台
 ```
 
 ## 技术栈
@@ -67,6 +69,8 @@ backend/src/main/resources/application-local.example.yml
 
 先创建独立的演示数据库并设置 `DB_URL`。首次启动时启用 Flyway，空库会从 V1 迁移到 V16。已有数据库的升级步骤见[发布检查清单](backend/deploy/release-checklist.md)。
 
+使用 IntelliJ IDEA 时，打开 `backend/pom.xml` 导入 Maven 项目，选择 JDK 17，在运行配置中填写上述环境变量，运行 [BackendApplication](backend/src/main/java/com/example/backend/BackendApplication.java)。也可在项目根目录通过 Maven Wrapper 启动。
+
 ```bash
 cd backend
 ./mvnw spring-boot:run
@@ -91,6 +95,8 @@ npm ci
 npm run dev:h5
 ```
 
+打开终端输出的 H5 地址，通常为 `http://127.0.0.1:5173`。验证跨标签页恢复时请复制完整的茶记地址，保留 `source=brew` 和 `taskId` 参数。`localhost` 与 `127.0.0.1` 属于不同站点，浏览器不会共享两者的本地存储。
+
 App 和小程序需在对应模式的环境文件中设置设备可访问的 `VITE_API_BASE_URL`。真机联调可从 `frontend/.env.development.example` 复制一份开发配置，填入后端电脑当前的局域网地址。
 
 ### 5. 启动管理后台
@@ -114,6 +120,16 @@ npm run dev
 | 后端测试（Windows PowerShell） | `.\mvnw.cmd test` |
 | 管理台测试和构建 | `npm test`、`npm run build` |
 | 用户端测试和 H5 构建 | `node --test test/*.test.mjs`、`npm run build:h5` |
+
+### 智能冲泡回归检查
+
+在 `frontend` 目录运行计时器和草稿专项测试。
+
+```bash
+node --test test/brew-timer.test.mjs test/brew-record-draft.test.mjs
+```
+
+H5 手动验收时，以游客身份完成一泡，点击「记录茶记」，在摘要后追加一段备注。点击「保存记录」并登录，返回后先不要提交。依次刷新页面、在新标签页打开原地址，检查茶名、水温、摘要和手动备注是否一致。保留两个页面，在另一标签页退出登录，确认两个页面都隐藏旧草稿，再重新打开原地址确认无法恢复。
 
 ## 安全说明
 

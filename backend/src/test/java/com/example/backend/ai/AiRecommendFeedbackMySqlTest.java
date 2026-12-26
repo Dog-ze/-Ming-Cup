@@ -74,6 +74,51 @@ class AiRecommendFeedbackMySqlTest {
         assertNull(teas.selectById(low));
     }
 
+    @Test void homeRanksBeforeLimitAndKeepsUsersIsolated() {
+        assertEquals("ming_verify", db.queryForObject("SELECT DATABASE()", String.class));
+        long owner = newUser(), other = newUser();
+        long low = newTea("青茶"), first = newTea("青茶"), second = newTea("青茶"), high = newTea("青茶");
+        String tag = UUID.randomUUID().toString();
+        db.update("UPDATE tea SET effect_tags=JSON_ARRAY(?) WHERE id IN (?,?,?,?)", tag, low, first, second, high);
+        service.saveFeedback(owner, low, -1);
+        service.saveFeedback(owner, high, 1);
+        var rows = teas.selectHomeTea(owner, null, tag, null, null, null, false, List.of());
+        assertEquals(List.of(high, first, second), rows.stream().limit(3).map(Tea::getId).toList());
+        assertEquals(second, teas.selectHomeTea(owner, null, tag, null, null, null, false,
+                List.of(first, high)).get(0).getId());
+        assertEquals(35, rows.get(0).getRankScore());
+        assertEquals(1, rows.get(0).getFeedback());
+        assertEquals(25, rows.get(1).getRankScore());
+        var matched = teas.selectHomeTea(owner, "mild", tag, null, null, null, false, List.of()).get(0);
+        assertEquals(45, matched.getRankScore());
+        assertEquals(10, matched.getWeatherPoints());
+        assertEquals(25, matched.getPurposePoints());
+        assertEquals(0, matched.getFlavorPoints());
+        assertEquals(0, matched.getStrengthPoints());
+        var full = teas.selectHomeTea(owner, "mild", tag, "清淡鲜爽", "适中", null, false, List.of()).get(0);
+        assertEquals(high, full.getId());
+        assertEquals(20, full.getFlavorPoints());
+        assertEquals(10, full.getStrengthPoints());
+        assertEquals(75, full.getRankScore());
+        for (Long user : new Long[]{other, null}) {
+            assertEquals(List.of(low, first, second, high), teas.selectHomeTea(user, null, tag, null, null, null, false, List.of())
+                    .stream().map(Tea::getId).toList());
+        }
+        service.removeFeedback(owner, low);
+        assertEquals(low, teas.selectHomeTea(owner, null, tag, null, null, null, false, List.of()).get(1).getId());
+    }
+
+    @Test void homeReturnsEmptyWhenAllCandidatesAreDisliked() {
+        assertEquals("ming_verify", db.queryForObject("SELECT DATABASE()", String.class));
+        long owner = newUser();
+        var existing = db.queryForList("SELECT id FROM tea WHERE enabled=1", Long.class);
+        long only = newTea("白茶");
+        assertEquals(List.of(only), teas.selectHomeTea(owner, null, null, null, null, null, false, existing)
+                .stream().map(Tea::getId).toList());
+        service.saveFeedback(owner, only, -1);
+        assertTrue(teas.selectHomeTea(owner, null, null, null, null, null, false, existing).isEmpty());
+    }
+
     private List<Long> ranked(long user, List<Long> ids, String category, List<Long> excluded) {
         return teas.selectAiContinuationTea(user, "NONE", excluded, ids, category, null, false,
                 null, null, null, null, null, false).stream().map(Tea::getId).toList();

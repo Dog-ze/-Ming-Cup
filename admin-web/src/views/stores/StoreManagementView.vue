@@ -51,7 +51,10 @@ function createEmptyStore() {
   }
 }
 
+let listRequest = 0
+
 async function loadStores(resetPage = false) {
+  const requestId = ++listRequest
   if (resetPage) page.value = 1
   loading.value = true
   try {
@@ -62,13 +65,14 @@ async function loadStores(resetPage = false) {
       status: filters.status,
       promotionEnabled: filters.promotionEnabled,
     })
+    if (requestId !== listRequest) return
     table.value = data.list
     total.value = data.total
   } catch (error) {
-    if (isCanceledAdminRequest(error)) return
+    if (requestId !== listRequest || isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '店铺列表加载失败')
   } finally {
-    loading.value = false
+    if (requestId === listRequest) loading.value = false
   }
 }
 

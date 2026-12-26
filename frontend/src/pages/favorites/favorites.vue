@@ -15,6 +15,7 @@
           <text v-if="tea.brewTemp">{{ tea.brewTemp }}℃　</text>
           <text v-if="tea.brewTime">{{ tea.brewTime }} 秒</text>
         </view>
+        <button style="margin-top:12rpx" @tap.stop="startBrewTask(tea)">开始冲泡</button>
       </view>
       <button :disabled="loading || removing !== null" @tap.stop="confirmRemove(tea)">★ 已收藏</button>
     </view>
@@ -27,10 +28,13 @@
     </view>
     <view v-else-if="hasMore" class="hint" @tap="load(false)">加载更多</view>
     <TeaDetailPopup :visible="detailTea !== null" :tea="detailTea" @close="detailTea = null" />
+    <BrewTimerFloat />
   </view>
 </template>
 
 <script setup>
+import { startBrewTask } from '@/store/brewTimer.js'
+import BrewTimerFloat from '@/components/brew/BrewTimerFloat.vue'
 import { ref, watch } from 'vue'
 import { onShow, onUnload, onReachBottom, onPullDownRefresh, onBackPress } from '@dcloudio/uni-app'
 import { authToken, authSessionVersion } from '@/utils/auth-session.js'

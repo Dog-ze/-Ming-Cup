@@ -1,3 +1,4 @@
+import { useRecommendBatch } from '../src/composables/useRecommendBatch.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -20,10 +21,10 @@ const script = page.split('<script setup>')[1].split('</script>')[0].replace(/^i
 
 async function showWeather(reading, getWeather) {
   const { loadWeather, ...bindings } = runInNewContext(script + `
-    weather.value = reading
-    ;({ weather, climateText, updateText, weatherTitle, loadWeather })
+    weather.value = initialWeather
+    ;({ weather, reading, weatherLoading, climateText, updateText, weatherTitle, loadWeather })
   `, {
-    reading,
+    initialWeather: reading,
     getWeather,
     ref: Vue.ref,
     computed: Vue.computed,
@@ -35,7 +36,7 @@ async function showWeather(reading, getWeather) {
     useLocationStore: () => ({}),
     useUserStore: () => ({}),
     authSessionVersion: Vue.ref(0),
-    useTeaFavorite: () => ({}),
+    useRecommendBatch, useTeaFavorite: () => ({}),
     uni: { showToast: () => {} }
   })
   if (getWeather) await loadWeather()
@@ -49,7 +50,7 @@ function mountLocation(getCurrentLocation) {
     getCurrentLocation, setTimeout, clearTimeout, getLocationErrorMessage: () => '定位失败',
     ref: Vue.ref, computed: Vue.computed, watch() {}, onLoad() {}, onShow() {}, onHide() {}, onPullDownRefresh() {},
     useLocationStore: () => location, useUserStore: () => ({}), authSessionVersion: Vue.ref(0),
-    useTeaFavorite: () => ({}), uni: { showModal(options) { dialog = options } }
+    useRecommendBatch, useTeaFavorite: () => ({}), uni: { showModal(options) { dialog = options } }
   })
   return { ...app, location, confirm: () => dialog.success({ confirm: true }) }
 }
@@ -73,15 +74,22 @@ test('手动选择城市后忽略迟到的定位结果', async () => {
   assert.equal(app.location.city, '泉州市')
 })
 
-test('默认天气清楚标示数据来源并且没有更新时间', async () => {
+test('天气降级不把占位温度、湿度或气候显示为观测值', async () => {
   const html = await showWeather({
     source: 'fallback', temperature: 22, humidity: 60, climateTag: 'mild',
     updatedAt: '2026-01-01T12:00:00+08:00'
   })
 
-  assert.match(html, /class="weather-label">默认天气</)
-  assert.match(html, /22°C/)
-  assert.doesNotMatch(html, /刚刚|数据时间|此刻天气/)
+  assert.match(html, /天气暂不可用/)
+  assert.match(html, /--°C/)
+  assert.match(html, /下拉刷新可重试/)
+  assert.doesNotMatch(html, /22°C|60%|温和|数据时间|此刻天气/)
+})
+
+test('首次请求离线时停止展示加载提示', async () => {
+  const html = await showWeather(null, async () => { throw new Error('offline') })
+  assert.match(html, /天气暂不可用/)
+  assert.doesNotMatch(html, /正在获取天气|数据时间/)
 })
 
 test('降级缓存标示历史天气并显示原天气数据时间', async () => {
@@ -116,5 +124,63 @@ test('天气刷新失败时，上一次的数据降级为历史天气', async ()
 
   assert.match(html, /class="weather-label">历史天气</)
   assert.match(html, /19°C/)
+  assert.match(html, /60%/)
+  assert.match(html, /温和/)
   assert.match(html, /01-01 08:25/)
+})
+
+function mountHome(getRecommend, getWeather, location = { city: '泉州', restore() {} }) {
+  let init
+  const state = runInNewContext(script + '\n;({ weather, recommendError, recommendData, weatherLoading })', {
+    ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, onLoad(fn) { init = fn },
+    onShow() {}, onHide() {}, onPullDownRefresh() {},
+    useLocationStore: () => location,
+    useUserStore: () => ({ isLoggedIn: false }),
+    useRecommendBatch, useTeaFavorite: () => ({ loadFavoriteStatus: async () => {} }),
+    authSessionVersion: Vue.ref(0), uni: { showToast() {} }, getRecommend, getWeather
+  })
+  return { init, ...state }
+}
+
+test('首页复用推荐天气，旧的兜底响应不能覆盖新天气', async () => {
+  const pending = Promise.withResolvers()
+  let calls = 0
+  let result = { weather: null, recommendations: [] }
+  const location = Vue.reactive({ city: '泉州', restore() {} })
+  const app = mountHome(async () => result, () => { calls++; return pending.promise }, location)
+  const first = app.init()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls, 1)
+  result = { weather: { city: '厦门' }, recommendations: [] }
+  location.city = '厦门'
+  await new Promise(resolve => setImmediate(resolve))
+  pending.resolve({ city: '泉州' })
+  await first
+  assert.equal(calls, 1)
+  assert.equal(app.weather.value.city, '厦门')
+  assert.equal(app.weatherLoading.value, false)
+})
+
+test('推荐失败时独立获取天气，保留推荐重试入口', async () => {
+  const app = mountHome(async () => { throw Error('offline') }, async () => ({ city: '泉州' }))
+  await app.init()
+  assert.equal(app.weather.value.city, '泉州')
+  assert.equal(app.recommendError.value, true)
+})
+
+test('恢复上次手选城市时只请求一次推荐，切换后立即刷新', async () => {
+  const cities = []
+  const location = Vue.reactive({
+    city: '北京',
+    restore() { this.city = '泉州'; this.locationSource = 'MANUAL' }
+  })
+  const app = mountHome(async ({ city }) => {
+    cities.push(city)
+    return { weather: { city }, recommendations: [] }
+  }, undefined, location)
+  await app.init()
+  assert.deepEqual(cities, ['泉州'])
+  location.city = '厦门'
+  await Vue.nextTick()
+  assert.deepEqual(cities, ['泉州', '厦门'])
 })

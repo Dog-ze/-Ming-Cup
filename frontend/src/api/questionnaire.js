@@ -1,3 +1,4 @@
+import { preferencesChanged } from '@/composables/useRecommendBatch.js'
 import { request } from '@/utils/request.js'
 
 export function getQuestionnaire() {
@@ -5,5 +6,5 @@ export function getQuestionnaire() {
 }
 
 export function submitQuestionnaire(data) {
-  return request({ url: '/api/questionnaire', method: 'POST', data })
+  return request({ url: '/api/questionnaire', method: 'POST', data }).then(preferencesChanged)
 }

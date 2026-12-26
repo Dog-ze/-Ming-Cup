@@ -54,8 +54,9 @@ app:
     secret: ${JWT_SECRET}
     expire-hours: 168
   weather:
-    connect-timeout-seconds: 3
-    read-timeout-seconds: 3
+    connect-timeout-seconds: 5
+    read-timeout-seconds: 8
+    total-timeout-seconds: 12
     cache-minutes: 30
     stale-cache-minutes: 360
     default-city: 北京市

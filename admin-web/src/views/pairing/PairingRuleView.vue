@@ -28,7 +28,10 @@ const rules = {
   advice: [{ required: true, message: '请输入搭配建议', trigger: 'blur' }],
 }
 
+let listRequest = 0
+
 async function loadRules(resetPage = false) {
+  const requestId = ++listRequest
   if (resetPage) page.value = 1
   loading.value = true
   try {
@@ -37,13 +40,14 @@ async function loadRules(resetPage = false) {
       pageSize: pageSize.value,
       teaCategory: filters.teaCategory || undefined,
     })
+    if (requestId !== listRequest) return
     table.value = data.list
     total.value = data.total
   } catch (error) {
-    if (isCanceledAdminRequest(error)) return
+    if (requestId !== listRequest || isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '规则列表加载失败')
   } finally {
-    loading.value = false
+    if (requestId === listRequest) loading.value = false
   }
 }
 

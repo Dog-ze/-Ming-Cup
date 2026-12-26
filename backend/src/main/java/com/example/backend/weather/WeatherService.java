@@ -28,6 +28,7 @@ public class WeatherService {
     @Qualifier("lastSuccessfulWeatherCache")
     private final Cache<String, WeatherResponse> lastSuccessfulWeatherCache;
     private final Clock clock;
+    private final WeatherRequests requests;
 
     /** 公开天气和旧版问茶只看本次输入，缺失时使用系统默认地点。 */
     public WeatherResponse getPublicWeather(String city, BigDecimal longitude, BigDecimal latitude) {
@@ -41,17 +42,19 @@ public class WeatherService {
 
     private WeatherResponse lookup(String city, BigDecimal longitude, BigDecimal latitude, Long profileUserId) {
         validateCoordinates(longitude, latitude);
-        GeoLocation location = resolveLocation(city, longitude, latitude, profileUserId);
-        return loadWeather(location);
+        var lookup = requests.start(properties);
+        GeoLocation location = resolveLocation(city, longitude, latitude, profileUserId, lookup);
+        return loadWeather(location, lookup);
     }
 
     /** 问茶只取用户已确认地点的天气，解析失败时不切换到其他城市。 */
     public WeatherResponse getWeatherForChat(String city, BigDecimal longitude, BigDecimal latitude) {
         validateCoordinates(longitude, latitude);
-        GeoLocation location = longitude == null ? geocode(city)
+        var lookup = requests.start(properties);
+        GeoLocation location = longitude == null ? geocode(city, lookup)
                 : new GeoLocation(city == null || city.isBlank() ? "当前位置" : city.trim(), longitude, latitude);
         if (location == null) return null;
-        WeatherResponse weather = loadWeather(location);
+        WeatherResponse weather = loadWeather(location, lookup);
         return isUsableForChat(weather) ? weather : null;
     }
 
@@ -61,7 +64,7 @@ public class WeatherService {
                 weather, properties.getCacheMinutes(), OffsetDateTime.now(clock));
     }
 
-    private WeatherResponse loadWeather(GeoLocation location) {
+    private WeatherResponse loadWeather(GeoLocation location, WeatherRequests.Lookup lookup) {
         String cacheKey = location.longitude().stripTrailingZeros() + ","
                 + location.latitude().stripTrailingZeros();
 
@@ -74,16 +77,8 @@ public class WeatherService {
             );
         }
 
-        WeatherResponse latest;
-        try {
-            latest = openMeteoClient.fetch(
-                    location.city(),
-                    location.longitude(),
-                    location.latitude()
-            );
-        } catch (Exception ignored) {
-            latest = null;
-        }
+        WeatherResponse latest = lookup.call("forecast", () -> openMeteoClient.fetch(
+                location.city(), location.longitude(), location.latitude()));
 
         if (isUsableForChat(latest)) {
             weatherCache.put(cacheKey, latest);
@@ -123,7 +118,7 @@ public class WeatherService {
      * 5. 系统配置的默认地点。
      */
     private GeoLocation resolveLocation(String city, BigDecimal longitude, BigDecimal latitude,
-                                        Long profileUserId) {
+                                        Long profileUserId, WeatherRequests.Lookup lookup) {
         if (longitude != null) {
             return new GeoLocation(
                     city == null || city.isBlank() ? "当前位置" : city.trim(),
@@ -131,11 +126,11 @@ public class WeatherService {
                     latitude
             );
         }
-        GeoLocation requestCityLocation = geocode(city);
+        GeoLocation requestCityLocation = geocode(city, lookup);
         if (requestCityLocation != null) {
             return requestCityLocation;
         }
-        GeoLocation profileLocation = getProfileLocation(profileUserId);
+        GeoLocation profileLocation = getProfileLocation(profileUserId, lookup);
         if (profileLocation != null) {
             return profileLocation;
         }
@@ -146,13 +141,13 @@ public class WeatherService {
      * 通过城市名称查询经纬度。
      * 查询失败时返回 null，不让接口直接报错。
      */
-    private GeoLocation geocode(String city) {
+    private GeoLocation geocode(String city, WeatherRequests.Lookup lookup) {
         if (city == null || city.isBlank()) {
             return null;
         }
 
         String requestedCity = city.trim();
-        GeoLocation location = tryGeocode(requestedCity);
+        GeoLocation location = lookup.geocode(() -> openMeteoClient.geocode(requestedCity));
         if (location != null) {
             return location;
         }
@@ -160,9 +155,8 @@ public class WeatherService {
         // Open-Meteo 对“无锡”“苏州”识别正常，但部分情况下无法识别“无锡市”“苏州市”。
         // 去掉“市”后重试，同时仍保留用户原本选择的完整城市名称用于页面展示。
         if (requestedCity.endsWith("市") && requestedCity.length() > 1) {
-            GeoLocation simplifiedLocation = tryGeocode(
-                    requestedCity.substring(0, requestedCity.length() - 1)
-            );
+            GeoLocation simplifiedLocation = lookup.geocode(() -> openMeteoClient.geocode(
+                    requestedCity.substring(0, requestedCity.length() - 1)));
             if (simplifiedLocation != null) {
                 return new GeoLocation(
                         requestedCity,
@@ -174,19 +168,8 @@ public class WeatherService {
         return null;
     }
 
-    /**
-     * 调用外部地理编码服务；异常时返回 null，交由上层继续尝试或使用默认城市。
-     */
-    private GeoLocation tryGeocode(String city) {
-        try {
-            return openMeteoClient.geocode(city);
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
     /** 只使用上层传入的身份，公开请求传 null，禁止查询用户表。 */
-    private GeoLocation getProfileLocation(Long userId) {
+    private GeoLocation getProfileLocation(Long userId, WeatherRequests.Lookup lookup) {
         if (userId == null) {
             return null;
         }
@@ -202,7 +185,7 @@ public class WeatherService {
                     user.getLatitude()
             );
         }
-        return geocode(user.getCity());
+        return geocode(user.getCity(), lookup);
     }
 
     /*

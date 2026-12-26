@@ -115,8 +115,11 @@ test('late profile response cannot replace a newly logged in account', async () 
 
 test('old city recommendations are cleared even when new request fails', async () => {
   const home = await read('../src/pages/home/home.vue')
-  const code = home.slice(home.indexOf('async function loadRecommend()'),home.indexOf('async function loadAnalyticsPreference()'))
+  const code = home.slice(home.indexOf('async function loadRecommend(change = false)'),home.indexOf('async function loadAnalyticsPreference()'))
   const state = {
+    contextKey: { value: 'new' }, requestedContext: 'old', changingBatch: { value: false },
+    resetBatch() { state.recommendData.value = null },
+    weatherRequestVersion: { value: 0 }, weatherLoading: { value: false }, loadWeather: async () => {},
     profileLocationSyncCount:0,recommendRequestVersion:{value:1},recommendLoading:{value:false},
     recommendError:{value:false},recommendData:{value:{recommendations:[{teaId:1}]}},
     locationStore:{city:'南京市',locationSource:'MANUAL',province:'江苏省',longitude:null,latitude:null},

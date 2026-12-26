@@ -8,7 +8,10 @@ const read = file => readFile(new URL('../src/' + file, import.meta.url), 'utf8'
 const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64')
 
 // 与现有 auth-session.test.mjs 一样替换 Vite 路径，加载真实请求和会话代码。
-const authSource = (await read('utils/auth-session.js')).replace("'vue'", JSON.stringify(import.meta.resolve('vue')))
+const authSource = (await read('utils/auth-session.js'))
+  .replace("'vue'", JSON.stringify(import.meta.resolve('vue')))
+  .replace("'./operation-id.mjs'", JSON.stringify(new URL('../src/utils/operation-id.mjs', import.meta.url).href))
+  .replace("'./brew-record-draft.mjs'", JSON.stringify(new URL('../src/utils/brew-record-draft.mjs', import.meta.url).href))
 const authUrl = moduleUrl(authSource)
 const apiErrorUrl = moduleUrl(await read('utils/api-error.js'))
 const recordSessionUrl = moduleUrl(await read('utils/record-session.js'))
@@ -27,6 +30,7 @@ const { isAuthExpiredError } = await import(apiErrorUrl)
 const call = () => request({ url: '/api/recommend' })
 const success = (data, statusCode = 200) => ({ statusCode, data })
 
+const draftKeys = ['record_draft_session_v1', 'brew_record_draft_v1']
 let calls, removed, toasts, storage
 test.beforeEach(() => {
   calls = []
@@ -41,6 +45,7 @@ test.beforeEach(() => {
     removeStorageSync(key) { removed.push(key); storage.delete(key) }
   }
   auth.setAuthToken('token-a')
+  removed.length = 0
 })
 test.afterEach(() => { delete globalThis.uni })
 
@@ -135,16 +140,17 @@ for (const [name, response, code] of [
   ['业务码 40103', success({ code: 40103 }), 40103],
   ['HTTP 401 保留停用原因', success({ code: '40103' }, 401), 40103]
 ]) {
-  test(name + ' 清理当前账号与两类缓存', async () => {
+  test(name + ' 清理当前账号与会话缓存', async () => {
     await assert.rejects(within(respond(response)), { code, isApiError: true })
     assert.equal(auth.authToken.value, '')
-    assert.deepEqual(removed, ['token', 'user', 'record_list_cache', 'ai_chat_session'])
+    assert.deepEqual(removed, [...draftKeys, 'token', 'user', 'record_list_cache', 'ai_chat_session'])
     assert.deepEqual(toasts, [code === 40103 ? '账号已停用，请联系管理员' : '登录已失效，请重新登录'])
   })
 }
 
 test('游客不携带 JWT，收到 401 不清空缓存', async () => {
   auth.setAuthToken('')
+  assert.deepEqual(removed.splice(0), draftKeys)
   await assert.rejects(respond(success(null, 401)), { code: 401 })
   assert.equal(calls[0].header.Authorization, undefined)
   assert.deepEqual(removed, [])
@@ -223,11 +229,11 @@ test('提示和缓存接口抛错也能完成拒绝，后续清理不受影响',
     remove(key)
   }
   await assert.rejects(within(respond(success(null, 401))), { code: 401 })
-  assert.deepEqual(removed, ['token', 'record_list_cache', 'ai_chat_session'])
+  assert.deepEqual(removed, [...draftKeys, 'token', 'record_list_cache', 'ai_chat_session'])
 })
 
 test('删除失败时逐键覆盖账号相关存储，保留 401 并保护无关数据', async () => {
-  const keys = ['token', 'user', 'record_list_cache', 'ai_chat_session']
+  const keys = [...draftKeys, 'token', 'user', 'record_list_cache', 'ai_chat_session']
   storage.set('theme', 'dark')
   uni.removeStorageSync = key => {
     removed.push(key)
@@ -298,6 +304,7 @@ for (const [name, reply] of [
   test('切换账号后忽略旧请求的' + name, async () => {
     const old = call()
     auth.setAuthToken('token-b')
+    assert.deepEqual(removed.splice(0), draftKeys)
     storage.set('user', 'B')
     reply(calls[0])
     await assert.rejects(within(old), { code: 'STALE_SESSION', isStaleSessionError: true })
@@ -323,6 +330,7 @@ test('换号后超时不会提示新账号', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const pending = call()
   auth.setAuthToken('token-b')
+  assert.deepEqual(removed.splice(0), draftKeys)
   t.mock.timers.tick(60000)
   await assert.rejects(pending, { code: 'STALE_SESSION' })
   assert.deepEqual(removed, [])
@@ -348,7 +356,7 @@ test('并发的两个 401 只清理一次，后到的请求按旧会话拒绝', 
   const [a, b] = await within(Promise.allSettled([first, second]))
   assert.equal(a.reason.code, 401)
   assert.equal(b.reason.code, 'STALE_SESSION')
-  assert.deepEqual(removed, ['token', 'user', 'record_list_cache', 'ai_chat_session'])
+  assert.deepEqual(removed, [...draftKeys, 'token', 'user', 'record_list_cache', 'ai_chat_session'])
   assert.deepEqual(toasts, ['登录已失效，请重新登录'])
 })
 
@@ -388,8 +396,11 @@ test('登录页空响应释放提交按钮，允许再次点击', async () => {
 test('首页推荐空响应显示可重试的错误状态', async () => {
   emptyResponse()
   const script = await pageScript('home')
-  const fn = script.match(/async function loadRecommend\(\) \{[\s\S]*?\n\}/)[0]
+  const fn = script.match(/async function loadRecommend\(change = false\) \{[\s\S]*?\n\}/)[0]
   const state = {
+    contextKey: { value: 'new' }, requestedContext: 'old', changingBatch: { value: false },
+    resetBatch() { state.recommendData.value = null },
+    weatherRequestVersion: { value: 0 }, weatherLoading: { value: false }, loadWeather: async () => {},
     profileLocationSyncCount: 0, recommendRequestVersion: ref(0), recommendLoading: ref(false),
     recommendError: ref(false), recommendData: ref(null), locationStore: { city: '广州' },
     getRecommend: call

@@ -9,7 +9,6 @@ import { formatBrewGuideText } from '../src/utils/ai-text.mjs'
 import { normalizeRecommendCards } from '../src/utils/ai-tea-card.mjs'
 import { normalizeFollowUps, appendFollowUp } from '../src/utils/ai-follow-ups.mjs'
 import { normalizeAnswerSources } from '../src/utils/ai-answer-sources.mjs'
-import { BREW_TIMER_KEY, useBrewTimer } from '../src/pages/ai-chat/useBrewTimer.js'
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8')
 const api = await read('../src/api/ai-chat.js')
@@ -161,7 +160,6 @@ function mount(h5 = false, overrides = {}, storage = new Map()) {
     clearAuthToken() { authClears++; token.value = ''; version.value++ }, clearRecordSession() { recordClears++ }, clearAiChatSession() { saved = [] },
     useUserStore: () => ({ get isLoggedIn() { return !!token.value } }), useLocationStore: () => ({ city: '泉州' }),
     createOperationId: () => 'chat-test', onLoad() {}, onUnload(callback) { unload = callback }, onBackPress() {}, onShow() {}, onHide() {},
-    BREW_TIMER_KEY, useBrewTimer, provide() {},
     useTeaFavorite: () => ({
       isFavorite: () => false, pendingId: ref(null), statusReady: ref(true),
       statusLoading: ref(false), loadFavoriteStatus: async () => {}, toggleFavorite: async () => {}

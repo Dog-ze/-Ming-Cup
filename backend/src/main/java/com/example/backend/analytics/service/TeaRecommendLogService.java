@@ -19,7 +19,7 @@ import java.util.List;
 @AllArgsConstructor
 public class TeaRecommendLogService {
     private static final ZoneId STATISTICS_ZONE = ZoneId.of("Asia/Shanghai");
-    private static final String ALGORITHM_VERSION = "weather-questionnaire-v1";
+    private static final String ALGORITHM_VERSION = "weather-feedback-v2";
     private final TeaRecommendLogMapper logMapper;
     private final AnalyticsPreferenceMapper preferenceMapper;
 
@@ -38,8 +38,7 @@ public class TeaRecommendLogService {
             if (id == null) throw new IllegalStateException("推荐记录保存后未找到对应ID");
             result.add(recommendation.withRecommendLogId(id));
         }
-        return new RecommendResponseVO(
-                response.weather(), response.personalized(), List.copyOf(result), response.weatherReliable());
+        return response.withRecommendations(result);
     }
 
     private TeaRecommendLog buildLog(Long userId, RegionSnapshot region, RecommendResponseVO response,

@@ -1,4 +1,5 @@
 <script>
+import { useBrewTimer } from '@/store/brewTimer.js'
 import { useUserStore } from '@/store/user.js'
 import { watch } from 'vue'
 import { authSessionVersion } from '@/utils/auth-session.js'
@@ -15,10 +16,17 @@ export default {
     // 若本地已有资料，则恢复到 Pinia，供已登录页面使用。
     const userStore = useUserStore()
     userStore.restoreProfile()
+    const timer = useBrewTimer()
+    timer.init()
+    watch(authSessionVersion, () => timer.init(true), { flush: 'sync' })
     watch(authSessionVersion, () => userStore.resetProfileForSession(), { flush: 'sync' })
     watch(authSessionVersion, () => void resumeAiChatReceipts(), { flush: 'sync' })
   },
+  onHide() {
+    useBrewTimer().hide()
+  },
   onShow() {
+    useBrewTimer().show()
     void resumeAiChatReceipts()
   },
 }

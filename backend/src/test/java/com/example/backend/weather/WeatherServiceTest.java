@@ -15,6 +15,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.http.HttpStatus;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -40,6 +44,8 @@ class WeatherServiceTest {
     private Cache<String, WeatherResponse> weatherCache;
     private Cache<String, WeatherResponse> lastSuccessfulWeatherCache;
     private WeatherService weatherService;
+    private final WeatherRequests requests = new WeatherRequests();
+    private final WeatherProperties properties = new WeatherProperties();
 
     @BeforeEach
     void setUp() {
@@ -47,12 +53,67 @@ class WeatherServiceTest {
         lastSuccessfulWeatherCache = Caffeine.newBuilder().build();
         weatherService = new WeatherService(
                 openMeteoClient,
-                new WeatherProperties(),
+                properties,
                 userMapper,
                 weatherCache,
                 lastSuccessfulWeatherCache,
-                CLOCK
+                CLOCK, requests
         );
+    }
+
+    @Test
+    void retriesNetworkFailureOnceAndCachesRecoveredReading() {
+        var reading = weather("北京市");
+        when(openMeteoClient.fetch(any(), any(), any()))
+                .thenThrow(new ResourceAccessException("offline")).thenReturn(reading);
+        assertThat(weatherService.getPublicWeather(null, null, null)).isEqualTo(reading);
+        assertThat(weatherService.getPublicWeather(null, null, null)).isEqualTo(reading);
+        verify(openMeteoClient, times(2)).fetch(any(), any(), any());
+    }
+
+    @Test
+    void exhaustedRetriesUseLastReadingWithoutGivingItFreshStatus() {
+        var previous = weatherAt("北京市", "open-meteo", NOW.minusHours(1));
+        lastSuccessfulWeatherCache.put("116.4074,39.9042", previous);
+        when(openMeteoClient.fetch(any(), any(), any()))
+                .thenThrow(new HttpServerErrorException(HttpStatus.SERVICE_UNAVAILABLE));
+        var result = weatherService.getPublicWeather(null, null, null);
+        assertThat(result.source()).isEqualTo("stale_cache");
+        assertThat(result.updatedAt()).isEqualTo(previous.updatedAt());
+        assertThat(weatherService.isUsableForChat(result)).isFalse();
+        verify(openMeteoClient, times(2)).fetch(any(), any(), any());
+    }
+
+    @Test
+    void doesNotRetryRateLimitOrCacheFallback() {
+        when(openMeteoClient.fetch(any(), any(), any()))
+                .thenThrow(new HttpClientErrorException(HttpStatus.TOO_MANY_REQUESTS));
+        assertThat(weatherService.getPublicWeather(null, null, null).source()).isEqualTo("fallback");
+        verify(openMeteoClient).fetch(any(), any(), any());
+        assertThat(lastSuccessfulWeatherCache.asMap()).isEmpty();
+        assertThat(weatherCache.asMap()).isEmpty();
+    }
+
+    @Test
+    void geocodeAndForecastShareOneRetry() {
+        when(openMeteoClient.geocode("杭州市")).thenThrow(new ResourceAccessException("offline"))
+                .thenReturn(new GeoLocation("杭州市", BigDecimal.ONE, BigDecimal.TEN));
+        when(openMeteoClient.fetch(any(), any(), any())).thenThrow(new ResourceAccessException("offline"));
+        assertThat(weatherService.getWeatherForChat("杭州市", null, null)).isNull();
+        verify(openMeteoClient, times(2)).geocode("杭州市");
+        verify(openMeteoClient).fetch(any(), any(), any());
+    }
+
+    @Test
+    void totalTimeoutCancelsSlowCallWithoutStartingAnotherRequest() {
+        properties.setTotalTimeoutSeconds(1);
+        when(openMeteoClient.fetch(any(), any(), any())).thenAnswer(call -> {
+            Thread.sleep(5000);
+            return weather("北京市");
+        });
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(3),
+                () -> assertThat(weatherService.getPublicWeather(null, null, null).source()).isEqualTo("fallback"));
+        verify(openMeteoClient).fetch(any(), any(), any());
     }
 
     @Test
@@ -391,6 +452,7 @@ class WeatherServiceTest {
 
     @AfterEach
     void clearCurrentUser() {
+        requests.close();
         CurrentUser.clear();
     }
 

@@ -15,8 +15,18 @@ public record RecommendResponseVO(
         WeatherResponse weather,
         boolean personalized,
         List<RecommendationVO> recommendations,
-        boolean weatherReliable
+        boolean weatherReliable,
+        boolean hasMore
 ) {
+    public RecommendResponseVO(WeatherResponse weather, boolean personalized,
+                               List<RecommendationVO> recommendations, boolean weatherReliable) {
+        this(weather, personalized, recommendations, weatherReliable, false);
+    }
+
+    public RecommendResponseVO withRecommendations(List<RecommendationVO> cards) {
+        return new RecommendResponseVO(weather, personalized, List.copyOf(cards), weatherReliable, hasMore);
+    }
+
     /** 兼容只关心天气展示值和推荐列表的旧调用方与测试。 */
     public RecommendResponseVO(WeatherResponse weather, boolean personalized,
                                List<RecommendationVO> recommendations) {

@@ -37,7 +37,7 @@ test('品茶记录编辑页包含固定选项、数字转换和新增修改提�
   assert.match(page, /function optionalNumber\(value\)/)
   assert.match(page, /createRecord\(payload\)/)
   assert.match(page, /updateRecord\(recordId\.value, payload\)/)
-  assert.doesNotMatch(page, /brewTime/)
+  assert.doesNotMatch(page, /\bbrewTime\b/)
 })
 
 test('品茶记录编辑页支持选择、上传、预览和删除照片', async () => {
@@ -147,6 +147,7 @@ test('价格输入保留原文，新增和编辑都阻止保存未完成的小�
     reactive: value => value,
     computed: get => ({ get value() { return get() } }),
     useUserStore: () => ({ isLoggedIn: true }),
+    authSessionVersion: { value: 0 }, watch() {}, onUnmounted() {},
     onLoad: () => {},
     parseOptionalPrice,
     createOperationId: () => 'record_validation_0001',
@@ -183,6 +184,7 @@ async function loadEditPage({
     reactive: value => value,
     computed: get => ({ get value() { return get() } }),
     useUserStore: () => ({ isLoggedIn: true }),
+    authSessionVersion: { value: 0 }, watch() {}, onUnmounted() {},
     onLoad: () => {},
     parseOptionalPrice,
     createOperationId: prefix => {

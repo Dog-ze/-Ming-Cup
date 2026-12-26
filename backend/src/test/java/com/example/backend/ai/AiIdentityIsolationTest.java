@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.example.backend.ai.dto.AiChatRequest;
 import com.example.backend.entity.Questionnaire;
-import com.example.backend.entity.Tea;
 import com.example.backend.entity.TeaRecommendLog;
 import com.example.backend.entity.User;
 import com.example.backend.mapper.AnalyticsPreferenceMapper;
@@ -145,10 +144,12 @@ class AiIdentityIsolationTest {
             q.setStrengthPreference(0);
             return q;
         });
-        when(teas.selectTopRankedEnabledTea(any(), any(), any(), any(), any(), anyBoolean()))
+        when(teas.selectHomeTea(any(), any(), any(), any(), any(), any(), anyBoolean(), any()))
                 .thenAnswer(call -> {
-                    String flavor = call.getArgument(2);
-                    Tea tea = new Tea();
+                    Long feedbackUser = call.getArgument(0);
+                    assertThat(feedbackUser).isEqualTo(CurrentUser.idOrNull());
+                    String flavor = call.getArgument(3);
+                    var tea = new TeaMapper.HomeTea();
                     tea.setId(1L);
                     tea.setCategory(flavor == null ? "白茶" : "清淡鲜爽".equals(flavor) ? "绿茶" : "红茶");
                     tea.setName(tea.getCategory());
@@ -204,6 +205,20 @@ class AiIdentityIsolationTest {
         JsonNode body = json.readTree(response.body());
         assertThat(body.path("code").asInt(-1)).as(response.body()).isZero();
         return body.path("data");
+    }
+
+    @Test
+    void acceptsRepeatedExclusionsWithoutTrustingCallerIdentity() throws Exception {
+        var guest = get("/api/recommend?excludeTeaIds=2,3&excludeTeaIds=3&userId=42", null);
+        assertThat(guest.path("personalized").asBoolean()).isFalse();
+        assertThat(guest.has("hasMore")).isTrue();
+        verify(teas).selectHomeTea(isNull(), any(), any(), any(), any(), any(), eq(false), eq(List.of(2L, 3L)));
+        get("/api/recommend?excludeTeaIds=", null);
+        verify(teas).selectHomeTea(isNull(), any(), any(), any(), any(), any(), eq(false), eq(List.of()));
+        var bad = CLIENT.send(request("/api/recommend?excludeTeaIds=abc").build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        checkVisit("/api/recommend");
+        assertThat(json.readTree(bad.body()).path("code").asInt()).isEqualTo(400);
     }
 
     private void recommendation(String auth, String city, String category) throws Exception {

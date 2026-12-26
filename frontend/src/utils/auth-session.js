@@ -1,4 +1,8 @@
 import { ref } from 'vue'
+import { createOperationId } from './operation-id.mjs'
+import { clearBrewRecordDraft } from './brew-record-draft.mjs'
+
+export const AUTH_DRAFT_SESSION_KEY = 'record_draft_session_v1'
 
 /**
  * 登录态的唯一真源。
@@ -16,6 +20,38 @@ import { ref } from 'vue'
 export const authToken = ref(readStoredToken())
 // 每次登录或退出递增，用于识别请求发出后已经被替换的旧会话。
 export const authSessionVersion = ref(0)
+let draftSession = authToken.value ? readDraftSession() : ''
+
+function readDraftSession() {
+  try {
+    const value = uni.getStorageSync(AUTH_DRAFT_SESSION_KEY)
+    return typeof value === 'string' ? value : ''
+  } catch {
+    return ''
+  }
+}
+
+export function currentDraftSession() {
+  return authToken.value && draftSession && matchesStoredSession() &&
+    draftSession === readDraftSession() ? draftSession : ''
+}
+
+function clearDraftSession() {
+  draftSession = ''
+  let cleared = true
+  try {
+    uni.removeStorageSync(AUTH_DRAFT_SESSION_KEY)
+  } catch {
+    try { uni.setStorageSync(AUTH_DRAFT_SESSION_KEY, '') } catch { cleared = false }
+  }
+  clearBrewRecordDraft()
+  return cleared
+}
+
+// 跨标签页操作前校验会话是否已被替换，不改变本页的响应式登录状态。
+export function matchesStoredSession() {
+  return readStoredToken() === authToken.value
+}
 
 function readStoredToken() {
   try {
@@ -34,19 +70,28 @@ export function hasAuthToken() {
  * 写入登录态。登录成功后必须调用本方法，而不是直接 uni.setStorageSync。
  */
 export function setAuthToken(token) {
+  const canPersist = clearDraftSession()
   authToken.value = String(token || '')
-  authSessionVersion.value += 1
   try {
-    uni.setStorageSync('token', authToken.value)
+    // 避免把新凭证与未能擦除的旧草稿会话标记一起留在磁盘。
+    if (!canPersist) uni.removeStorageSync('token')
+    else uni.setStorageSync('token', authToken.value)
+    if (canPersist && authToken.value) {
+      const id = createOperationId('draft')
+      uni.setStorageSync(AUTH_DRAFT_SESSION_KEY, id)
+      draftSession = id
+    }
   } catch {
     // 存储失败不影响本次运行期内的登录态（内存里仍然是已登录）。
   }
+  authSessionVersion.value += 1
 }
 
 /**
  * 清除登录态（退出登录 / 登录失效）。
  */
 export function clearAuthToken() {
+  clearDraftSession()
   authToken.value = ''
   try {
     try {

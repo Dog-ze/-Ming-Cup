@@ -1190,6 +1190,44 @@ class AiChatServiceTest {
         verifyNoInteractions(weatherService, questionnaireMapper);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "西湖龙井怎么冲泡？请给出具体水温和第一泡浸泡秒数。",
+            "请问西湖龙井怎么泡，顺便说明水温和浸泡时间",
+            "西湖龙井的冲泡方法：请列出水温和时长",
+            "西湖龙井怎么泡？"
+    })
+    void explicitBrewQuestionWithExtraRequirementsReturnsTimerCard(String message) {
+        var request = sourceRequest(message, true);
+        when(classifier.classify(any(), any())).thenReturn(new TeaQuestionClassifier.Result(
+                IN_SCOPE, TeaQuestionClassifier.Intent.BREW_GUIDE, "西湖龙井", message));
+        when(teaMapper.findEnabledByNameFragment("西湖龙井"))
+                .thenReturn(List.of(cardTea(1L, "西湖龙井")));
+        publishAnswer("玻璃杯冲泡。");
+
+        var result = service.stream(8L, request, ignored -> {}, System.nanoTime());
+
+        assertThat(result.brewCard()).isEqualTo(new com.example.backend.ai.vo.AiChatBrewCard("西湖龙井", 85, 90));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "怎么泡？请给出水温和浸泡时间。",
+            "西湖龙井怎么泡才不苦？"
+    })
+    void inferredTeaAndTargetedFollowUpsDoNotReturnTimerCard(String message) {
+        var request = sourceRequest(message, true);
+        when(classifier.classify(any(), any())).thenReturn(new TeaQuestionClassifier.Result(
+                IN_SCOPE, TeaQuestionClassifier.Intent.BREW_GUIDE, "西湖龙井", message));
+        when(teaMapper.findEnabledByNameFragment("西湖龙井"))
+                .thenReturn(List.of(cardTea(1L, "西湖龙井")));
+        publishAnswer("玻璃杯冲泡。");
+
+        var result = service.stream(8L, request, ignored -> {}, System.nanoTime());
+
+        assertThat(result.brewCard()).isNull();
+    }
+
     @Test
     void sourcesAloneAreReturnedButNotForUnclearQuestions() {
         var request = new AiChatRequest("怎么清洗茶杯？", "泉州市", null, null, "only-source",

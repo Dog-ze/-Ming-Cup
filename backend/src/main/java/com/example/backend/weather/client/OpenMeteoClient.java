@@ -2,8 +2,6 @@ package com.example.backend.weather.client;
 
 import com.example.backend.weather.dto.GeoLocation;
 import com.example.backend.weather.vo.WeatherResponse;
-import lombok.AllArgsConstructor;
-import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
@@ -12,15 +10,18 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
-@Component
-@AllArgsConstructor
 public class OpenMeteoClient {
     private static final ZoneId WEATHER_ZONE = ZoneId.of("Asia/Shanghai");
-    private final RestClient.Builder restClientBuilder;
+    private final RestClient geocoding;
+    private final RestClient forecast;
+
+    public OpenMeteoClient(RestClient.Builder builder) {
+        geocoding = builder.clone().baseUrl("https://geocoding-api.open-meteo.com").build();
+        forecast = builder.clone().baseUrl("https://api.open-meteo.com").build();
+    }
 
     public GeoLocation geocode(String city) {
-        Map<?, ?> body = restClientBuilder.baseUrl("https://geocoding-api.open-meteo.com")
-                .build()
+        Map<?, ?> body = geocoding
                 .get()
                 .uri(builder -> builder.path("/v1/search")
                         .queryParam("name", city)
@@ -42,8 +43,7 @@ public class OpenMeteoClient {
     }
 
     public WeatherResponse fetch(String city, BigDecimal longitude, BigDecimal latitude) {
-        Map<?, ?> body = restClientBuilder.baseUrl("https://api.open-meteo.com")
-                .build()
+        Map<?, ?> body = forecast
                 .get()
                 .uri(builder -> builder.path("/v1/forecast")
                         .queryParam("latitude", latitude)

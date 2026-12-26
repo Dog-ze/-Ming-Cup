@@ -57,6 +57,10 @@
       }
     },
     {
+      "path": "pages/brew/brew",
+      "style": { "navigationBarTitleText": "智能冲泡" }
+    },
+    {
       "path": "pages/points/points",
       "style": { "navigationBarTitleText": "积分中心" }
     },

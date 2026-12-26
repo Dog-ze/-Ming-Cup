@@ -107,10 +107,12 @@
       :target-form="editForm"
     />
     <TeaTabBar />
+    <BrewTimerFloat />
   </view>
 </template>
 
 <script setup>
+import BrewTimerFloat from '@/components/brew/BrewTimerFloat.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onHide, onShow } from '@dcloudio/uni-app'
 import { updateProfile, uploadAvatar } from '@/api/auth.js'

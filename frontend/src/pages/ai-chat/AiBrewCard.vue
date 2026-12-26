@@ -13,16 +13,18 @@
     </view>
     <BrewTimer
       v-if="isValidBrewTime(card.brewTime)"
-      :message-id="messageId"
+      :card="card"
       :tea-name="card.teaName"
       :brew-time="card.brewTime"
     />
+    <button v-else @tap="startBrewTask(card)">设置冲泡时间</button>
   </view>
 </template>
 
 <script setup>
-import BrewTimer from './BrewTimer.vue'
-import { isValidBrewTime } from './useBrewTimer.js'
+import { startBrewTask } from '@/store/brewTimer.js'
+import BrewTimer from '@/components/brew/BrewTimer.vue'
+import { isValidBrewTime } from '@/utils/brew-timer.mjs'
 
 defineProps({
   card: { type: Object, required: true },

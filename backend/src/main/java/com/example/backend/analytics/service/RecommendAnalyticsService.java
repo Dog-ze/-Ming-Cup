@@ -19,7 +19,7 @@ public class RecommendAnalyticsService {
     private final TeaRecommendLogService logService;
     private final AnalyticsCaptureMonitor captureMonitor;
 
-    /** 收集统计失败时保持原有推荐功能，事务在独立服务内完成。 */
+    /** 只接收已截取的展示批次。统计失败或未授权时原样返回，保留推荐理由与翻页状态。 */
     public RecommendResponseVO record(RecommendResponseVO response, String province, String city,
                                       String locationSource, BigDecimal longitude, BigDecimal latitude,
                                       String coordinateSystem) {

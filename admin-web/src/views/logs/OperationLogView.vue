@@ -52,21 +52,25 @@ function queryParams() {
   }
 }
 
+let listRequest = 0
+
 async function loadLogs(resetPage = false) {
+  const requestId = ++listRequest
   if (resetPage) page.value = 1
   loading.value = true
   errorMessage.value = ''
 
   try {
     const data = await getOperationLogs(queryParams())
+    if (requestId !== listRequest) return
     rows.value = data.list
     total.value = data.total
   } catch (error) {
-    if (isCanceledAdminRequest(error)) return
+    if (requestId !== listRequest || isCanceledAdminRequest(error)) return
     errorMessage.value = error.message || '操作日志加载失败，请稍后重试'
     ElMessage.error(errorMessage.value)
   } finally {
-    loading.value = false
+    if (requestId === listRequest) loading.value = false
   }
 }
 

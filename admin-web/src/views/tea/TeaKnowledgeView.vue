@@ -20,7 +20,10 @@ const detail = ref(null)
 const editorVisible = ref(false)
 const editingId = ref(null)
 
+let listRequest = 0
+
 async function loadTeas(resetPage = false) {
+  const requestId = ++listRequest
   if (resetPage) page.value = 1
   loading.value = true
   try {
@@ -31,13 +34,14 @@ async function loadTeas(resetPage = false) {
       category: filters.category || undefined,
       status: filters.status,
     })
+    if (requestId !== listRequest) return
     table.value = data.list
     total.value = data.total
   } catch (error) {
-    if (isCanceledAdminRequest(error)) return
+    if (requestId !== listRequest || isCanceledAdminRequest(error)) return
     ElMessage.error(error.message || '茶叶列表加载失败')
   } finally {
-    loading.value = false
+    if (requestId === listRequest) loading.value = false
   }
 }
 

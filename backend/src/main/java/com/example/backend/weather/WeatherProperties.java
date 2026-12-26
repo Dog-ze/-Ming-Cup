@@ -7,8 +7,9 @@ import java.math.BigDecimal;
 @Data
 @ConfigurationProperties(prefix = "app.weather")
 public class WeatherProperties {
-    private int connectTimeoutSeconds = 3;
-    private int readTimeoutSeconds = 3;
+    private int connectTimeoutSeconds = 5;
+    private int readTimeoutSeconds = 8;
+    private int totalTimeoutSeconds = 12;
     private int cacheMinutes = 30;
     private int staleCacheMinutes = 360;
     private String defaultCity = "北京市";

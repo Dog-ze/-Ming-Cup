@@ -142,7 +142,7 @@ function reportError(error, token) {
 }
 
 /** 统一 JSON 请求。游客不携带 JWT，切换账号后的旧请求只静默拒绝。 */
-export async function request({ url, method = 'GET', data, responseType }) {
+export async function request({ url, method = 'GET', data, responseType, silent = false }) {
   const token = authToken.value
   const sessionVersion = authSessionVersion.value
   const outcome = await send({
@@ -169,13 +169,13 @@ export async function request({ url, method = 'GET', data, responseType }) {
       code: 'NETWORK_ERROR', isNetworkError: true, isTimeout: timedOut, error: outcome.error,
       msg: timedOut ? '请求超时，请重试' : '网络连接失败，请检查网络或后端服务'
     }
-    reportError(error, token)
+    if (!silent) reportError(error, token)
     throw error
   }
 
   const result = decode(outcome.failed ? outcome.error : outcome.response)
   if (result.error) {
-    reportError(result.error, token)
+    if (!silent || isAuthExpiredError(result.error)) reportError(result.error, token)
     throw result.error
   }
   return result.data

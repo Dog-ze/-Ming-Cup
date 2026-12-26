@@ -19,18 +19,19 @@ test('首页请求推荐接口并展示可解释推荐', async () => {
 
   assert.match(api, /url: '\/api\/recommend'/)
   assert.match(home, /import \{ getRecommend \} from '@\/api\/recommend\.js'/)
-  assert.match(home, /async function loadRecommend\(\)/)
-  assert.match(home, /const result = await getRecommend\(requestData\)/)
-  assert.match(home, /recommendation\.reason/)
+  assert.match(home, /async function loadRecommend\(change = false\)/)
+  assert.match(home, /const result = await getRecommend\(requestData, keepCards\)/)
+  assert.match(home, /<RecommendTeaCard/)
+  assert.match(home, /@explain="selectedTea = recommendation"/)
+  assert.match(home, /<RecommendReasonPopup v-if="selectedTea" :tea="selectedTea" @close="selectedTea = null"/)
 })
 
 test('首页优先显示推荐接口返回的茶叶图片，并在没有图片时保留茶字图标', async () => {
-  const home = await source('../src/pages/home/home.vue')
-
-  assert.match(home, /v-if="recommendation\.imageUrl"/)
-  // 后端图片地址必须先拼上当前后端地址（手机里 localhost 指向手机自己）。
-  assert.match(home, /:src="resolveImageUrl\(recommendation\.imageUrl\)"/)
-  assert.match(home, /v-else class="tea-icon tea-icon-fallback"/)
+  const card = await source('../src/pages/home/components/RecommendTeaCard.vue')
+  assert.match(card, /resolveImageUrl\(props\.tea\.imageUrl\)/)
+  assert.match(card, /v-if="imageUrl && !failed" :src="imageUrl"/)
+  assert.match(card, /@error="failed = true"/)
+  assert.match(card, /v-else class="photo placeholder">茶/)
 })
 
 test('城市变化后，旧城市的推荐结果不会覆盖新城市', async () => {
@@ -38,7 +39,7 @@ test('城市变化后，旧城市的推荐结果不会覆盖新城市', async ()
 
   assert.match(home, /const recommendRequestVersion = ref\(0\)/)
   assert.match(home, /const requestVersion = \+\+recommendRequestVersion\.value/)
-  assert.match(home, /if \(requestVersion === recommendRequestVersion\.value\) \{\s*recommendData\.value = result/)
+  assert.match(home, /if \(requestVersion === recommendRequestVersion\.value && requestedContext === contextKey\.value\) \{\s*commitBatch\(result, append, refreshCurrent\)/)
   assert.doesNotMatch(home, /if \(recommendLoading\.value\) return/)
 })
 
